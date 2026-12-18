@@ -1,5 +1,5 @@
 export type SidebarGroup =
-  "UMUM" | "ATUR HALAMAN" | "EDIT" | "KEAMANAN" | "OPTIMASI";
+  "UMUM" | "PROYEK" | "ATUR HALAMAN" | "EDIT" | "KEAMANAN" | "OPTIMASI";
 
 export interface AppRoute {
   path: string;
@@ -11,6 +11,7 @@ export interface AppRoute {
 
 export const SIDEBAR_GROUPS: readonly SidebarGroup[] = [
   "UMUM",
+  "PROYEK",
   "ATUR HALAMAN",
   "EDIT",
   "KEAMANAN",
@@ -42,7 +43,7 @@ export const APP_ROUTES: AppRoute[] = [
   {
     path: "/takeoff",
     label: "Ukur & Takeoff",
-    group: "UMUM",
+    group: "PROYEK",
     description:
       "Kalibrasi skala gambar teknik, ukur panjang, luas, volume beton, dan hitung unit precast",
     keywords: [
@@ -55,6 +56,60 @@ export const APP_ROUTES: AppRoute[] = [
       "volume",
       "rab",
       "m3",
+    ],
+  },
+  {
+    path: "/rab",
+    label: "Rekap RAB",
+    group: "PROYEK",
+    description:
+      "Susun rekap kuantitas dari CSV Takeoff menjadi RAB dengan harga satuan, PPN, dan total",
+    keywords: ["rab", "rekap", "harga satuan", "anggaran", "boq", "biaya"],
+  },
+  {
+    path: "/kurva-s",
+    label: "Kurva-S",
+    group: "PROYEK",
+    description:
+      "Hitung dan gambar Kurva-S rencana vs realisasi dari bobot pekerjaan mingguan",
+    keywords: [
+      "kurva s",
+      "progres",
+      "jadwal",
+      "bobot",
+      "mingguan",
+      "realisasi",
+    ],
+  },
+  {
+    path: "/revisi",
+    label: "Tracker Revisi",
+    group: "PROYEK",
+    description:
+      "Daftar gambar dan revisinya dari Kop Gambar, plus laporan perubahan antar revisi",
+    keywords: ["revisi", "gambar", "drawing", "register", "rev", "kop gambar"],
+  },
+  {
+    path: "/bast",
+    label: "Pembuat BAST",
+    group: "PROYEK",
+    description:
+      "Buat Berita Acara PHO, FHO, atau opname dengan kop, nomor, dan kolom tanda tangan",
+    keywords: ["bast", "berita acara", "pho", "fho", "serah terima", "opname"],
+  },
+  {
+    path: "/laporan",
+    label: "Laporan Foto",
+    group: "PROYEK",
+    description:
+      "Susun foto lapangan dengan keterangan dan tanggal menjadi laporan harian atau mingguan",
+    keywords: [
+      "laporan",
+      "foto",
+      "harian",
+      "mingguan",
+      "dokumentasi",
+      "lapangan",
     ],
   },
   {
@@ -180,7 +235,7 @@ export const APP_ROUTES: AppRoute[] = [
   {
     path: "/audit",
     label: "Audit Lelang",
-    group: "OPTIMASI",
+    group: "PROYEK",
     description:
       "Cek kesiapan unggah LPSE: ukuran, kata sandi, teks OCR, dan metadata banyak file sekaligus",
     keywords: ["audit", "lelang", "lpse", "spse", "preflight", "pho", "cek"],

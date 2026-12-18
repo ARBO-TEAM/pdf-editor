@@ -1,4 +1,5 @@
 import {
+  Building2,
   FileText,
   Layers,
   Lock,
@@ -22,6 +23,12 @@ const GROUP_META: Record<
     title: "Umum",
     subtitle: "Lihat dan bandingkan dokumen PDF",
     icon: FileText,
+  },
+  PROYEK: {
+    title: "Proyek & Lelang",
+    subtitle:
+      "Takeoff, RAB, Kurva-S, revisi gambar, BAST, laporan, dan audit lelang",
+    icon: Building2,
   },
   "ATUR HALAMAN": {
     title: "Atur Halaman",

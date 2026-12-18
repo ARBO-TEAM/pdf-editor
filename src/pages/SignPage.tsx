@@ -123,6 +123,29 @@ function formatDateStamp(): string {
   });
 }
 
+type MeteraiPos = "auto" | "left" | "right" | "center" | "off";
+type MeteraiPages = "last" | "first" | "all";
+
+function meteraiGuideX(
+  pos: MeteraiPos,
+  parafIsRight: boolean,
+  pageWidth: number,
+  margin: number,
+  guideW: number,
+): number {
+  const side = pos === "auto" ? (parafIsRight ? "left" : "right") : pos;
+  if (side === "left") return margin;
+  if (side === "center") return (pageWidth - guideW) / 2;
+  return pageWidth - margin - guideW;
+}
+
+function warnMeteraiOverlap(pos: MeteraiPos, parafPosition: string): void {
+  if (parafPosition !== `bottom-${pos}`) return;
+  toast.warning(
+    "Area Meterai bertumpuk dengan paraf di sudut yang sama. Pilih posisi Meterai lain.",
+  );
+}
+
 export function SignPage() {
   const { activeDoc, setActiveDocument } = useActiveDocument();
   const { confirm } = useConfirm();
@@ -183,6 +206,8 @@ export function SignPage() {
     addMeteraiGuide: false,
   });
   const parafValues = parafForm.values;
+  const [meteraiPos, setMeteraiPos] = useState<MeteraiPos>("auto");
+  const [meteraiPages, setMeteraiPages] = useState<MeteraiPages>("last");
   const parafId = useId();
 
   const parafSelection = useMemo((): {
@@ -654,14 +679,26 @@ export function SignPage() {
         });
       }
 
-      if (parafValues.addMeteraiGuide) {
-        const last = pages[pages.length - 1];
-        if (last) {
-          const guideW = 80;
-          const guideH = 60;
-          const { width } = last.getSize();
-          const gx = isRight ? marginPt : width - marginPt - guideW;
-          last.drawRectangle({
+      if (parafValues.addMeteraiGuide && meteraiPos !== "off") {
+        const guideW = 80;
+        const guideH = 60;
+        const target =
+          meteraiPages === "all"
+            ? pages
+            : [meteraiPages === "first" ? pages[0] : pages[pages.length - 1]];
+        const label = "Area Meterai";
+        const size = 8;
+        for (const guidePage of target) {
+          if (!guidePage) continue;
+          const { width } = guidePage.getSize();
+          const gx = meteraiGuideX(
+            meteraiPos,
+            isRight,
+            width,
+            marginPt,
+            guideW,
+          );
+          guidePage.drawRectangle({
             x: gx,
             y: marginPt,
             width: guideW,
@@ -671,9 +708,7 @@ export function SignPage() {
             borderOpacity: 0.7,
             borderDashArray: [4, 3],
           });
-          const label = "Area Meterai";
-          const size = 8;
-          last.drawText(label, {
+          guidePage.drawText(label, {
             x: gx + (guideW - font.widthOfTextAtSize(label, size)) / 2,
             y: marginPt + guideH / 2 - size / 2,
             size,
@@ -682,6 +717,7 @@ export function SignPage() {
             opacity: 0.8,
           });
         }
+        warnMeteraiOverlap(meteraiPos, position);
       }
 
       setOutputBytes(await pdfDoc.save());
@@ -1249,9 +1285,55 @@ export function SignPage() {
                   <span>Tampilkan panduan area Meterai</span>
                 </label>
                 <p className="text-[11px] text-slate-400">
-                  Panduan digambar di halaman terakhir, di sudut bawah yang
-                  berlawanan dengan paraf.
+                  Panduan digambar di sudut bawah yang berlawanan dengan paraf
+                  (bawaan), di halaman terakhir.
                 </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label
+                      htmlFor={`${parafId}-meterai-pos`}
+                      className="mb-1 block text-xs font-medium text-slate-300"
+                    >
+                      Posisi Meterai
+                    </label>
+                    <select
+                      id={`${parafId}-meterai-pos`}
+                      value={meteraiPos}
+                      onChange={(e) => {
+                        const next = e.target.value as MeteraiPos;
+                        setMeteraiPos(next);
+                        warnMeteraiOverlap(next, parafValues.position);
+                      }}
+                      className="w-full rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"
+                    >
+                      <option value="auto">Otomatis (berlawanan paraf)</option>
+                      <option value="left">Kiri bawah</option>
+                      <option value="right">Kanan bawah</option>
+                      <option value="center">Tengah bawah</option>
+                      <option value="off">Mati</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label
+                      htmlFor={`${parafId}-meterai-pages`}
+                      className="mb-1 block text-xs font-medium text-slate-300"
+                    >
+                      Halaman Meterai
+                    </label>
+                    <select
+                      id={`${parafId}-meterai-pages`}
+                      value={meteraiPages}
+                      onChange={(e) =>
+                        setMeteraiPages(e.target.value as MeteraiPages)
+                      }
+                      className="w-full rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"
+                    >
+                      <option value="last">Halaman terakhir</option>
+                      <option value="first">Halaman pertama</option>
+                      <option value="all">Semua</option>
+                    </select>
+                  </div>
+                </div>
                 <button
                   type="button"
                   onClick={() => void handleApplyParaf()}

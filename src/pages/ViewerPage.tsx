@@ -251,6 +251,30 @@ export function ViewerPage() {
     [docState],
   );
 
+  const pendingGotoRef = useRef<number | null>(
+    (() => {
+      const raw = sessionStorage.getItem("pdf-studio-viewer-goto");
+      if (raw === null) {
+        return null;
+      }
+      const parsed = Number.parseInt(raw, 10);
+      return Number.isFinite(parsed) ? parsed : null;
+    })(),
+  );
+
+  useEffect(() => {
+    if (pendingGotoRef.current === null) {
+      return;
+    }
+    if (docState) {
+      goToPage(pendingGotoRef.current);
+      pendingGotoRef.current = null;
+      sessionStorage.removeItem("pdf-studio-viewer-goto");
+    } else if (activeDoc && !isLoadingDoc) {
+      loadFromBuffer(activeDoc.name, activeDoc.buffer, false);
+    }
+  }, [docState, activeDoc, isLoadingDoc, goToPage, loadFromBuffer]);
+
   useEffect(() => {
     if (!docState) {
       return;

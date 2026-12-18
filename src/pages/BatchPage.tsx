@@ -10,6 +10,7 @@ import { PDFDocument, StandardFonts, degrees, rgb } from "pdf-lib";
 import { zipSync, strToU8 } from "fflate";
 import { useState } from "react";
 import { toast } from "sonner";
+import { z } from "zod";
 import { useConfirm } from "../components/ConfirmDialog";
 import { OutputRelayBar } from "../components/OutputRelayBar";
 import { PdfDropzone } from "../components/PdfDropzone";
@@ -54,6 +55,75 @@ type PipelineValues = {
   enableProtect: boolean;
   userPassword: string;
 };
+
+const PRESETS_KEY = "pdf-studio-batch-presets";
+
+const presetNameSchema = z
+  .string()
+  .trim()
+  .min(1, "Nama preset wajib diisi.")
+  .max(40, "Nama preset maksimal 40 karakter.");
+
+const storedPresetsSchema = z.array(
+  z.object({ name: presetNameSchema, values: batchPipelineSchema }),
+);
+
+type PipelinePreset = z.infer<typeof storedPresetsSchema>[number];
+type BatchFormValues = PipelinePreset["values"];
+
+const BASE_VALUES: BatchFormValues = {
+  enableCompress: false,
+  compressLevel: "medium",
+  limitMb: 10,
+  enableWatermark: false,
+  watermarkText: "",
+  enableHeaderFooter: false,
+  headerRight: "{filename} - Hal {page}/{total}",
+  enableFlatten: false,
+  enableProtect: false,
+  userPassword: "",
+};
+
+const BUILTIN_PRESETS: PipelinePreset[] = [
+  {
+    name: "Paket Lelang Standar",
+    values: {
+      ...BASE_VALUES,
+      enableCompress: true,
+      compressLevel: "medium",
+      limitMb: 10,
+      enableWatermark: true,
+      watermarkText: "DOKUMEN PENAWARAN",
+      enableHeaderFooter: true,
+      headerRight: "{filename} - Hal {page} dari {total}",
+    },
+  },
+  {
+    name: "Arsip QC",
+    values: {
+      ...BASE_VALUES,
+      enableFlatten: true,
+      enableCompress: true,
+      compressLevel: "low",
+      limitMb: 20,
+    },
+  },
+];
+
+function readSavedPresets(): PipelinePreset[] {
+  try {
+    const raw = localStorage.getItem(PRESETS_KEY);
+    if (!raw) return [];
+    const parsed = storedPresetsSchema.safeParse(JSON.parse(raw));
+    if (!parsed.success) return [];
+    return parsed.data.map((p) => ({
+      ...p,
+      values: { ...p.values, userPassword: "" },
+    }));
+  } catch {
+    return [];
+  }
+}
 
 async function runPipeline(
   name: string,
@@ -155,18 +225,92 @@ export function BatchPage() {
   const [progress, setProgress] = useState(0);
   const [zipBytes, setZipBytes] = useState<Uint8Array | null>(null);
 
-  const { values, fieldErrors, setField } = useZodForm(batchPipelineSchema, {
-    enableCompress: true,
-    compressLevel: "medium",
-    limitMb: 10,
-    enableWatermark: false,
-    watermarkText: "",
-    enableHeaderFooter: false,
-    headerRight: "{filename} - Hal {page}/{total}",
-    enableFlatten: false,
-    enableProtect: false,
-    userPassword: "",
-  });
+  const [savedPresets, setSavedPresets] =
+    useState<PipelinePreset[]>(readSavedPresets);
+  const [presetName, setPresetName] = useState("");
+  const [presetError, setPresetError] = useState<string | null>(null);
+  const [selectedPreset, setSelectedPreset] = useState("");
+
+  const { values, fieldErrors, setField, setValues } = useZodForm(
+    batchPipelineSchema,
+    {
+      enableCompress: true,
+      compressLevel: "medium",
+      limitMb: 10,
+      enableWatermark: false,
+      watermarkText: "",
+      enableHeaderFooter: false,
+      headerRight: "{filename} - Hal {page}/{total}",
+      enableFlatten: false,
+      enableProtect: false,
+      userPassword: "",
+    },
+  );
+
+  const findPreset = (name: string) =>
+    [...BUILTIN_PRESETS, ...savedPresets].find((p) => p.name === name);
+  const isBuiltin = BUILTIN_PRESETS.some((p) => p.name === selectedPreset);
+
+  const handleSavePreset = () => {
+    const parsedName = presetNameSchema.safeParse(presetName);
+    if (!parsedName.success) {
+      const msg = parsedName.error.issues[0]?.message ?? "Nama tidak valid.";
+      setPresetError(msg);
+      toast.error(msg);
+      return;
+    }
+    const name = parsedName.data;
+    if (BUILTIN_PRESETS.some((p) => p.name === name)) {
+      const msg = "Nama itu dipakai preset bawaan.";
+      setPresetError(msg);
+      toast.error(msg);
+      return;
+    }
+    setPresetError(null);
+    const next = [
+      ...savedPresets.filter((p) => p.name !== name),
+      { name, values: { ...values, userPassword: "" } },
+    ];
+    try {
+      localStorage.setItem(PRESETS_KEY, JSON.stringify(next));
+    } catch {
+      toast.error("Gagal menyimpan preset di peramban ini.");
+      return;
+    }
+    setSavedPresets(next);
+    setSelectedPreset(name);
+    setPresetName("");
+    toast.success(`Preset "${name}" disimpan.`);
+  };
+
+  const handleLoadPreset = (name: string) => {
+    setSelectedPreset(name);
+    const preset = findPreset(name);
+    if (!preset) return;
+    setValues({ ...preset.values, userPassword: "" });
+    toast.success(`Preset "${name}" dimuat.`);
+  };
+
+  const handleDeletePreset = async () => {
+    if (!selectedPreset || isBuiltin) return;
+    const ok = await confirm({
+      title: `Hapus preset "${selectedPreset}"?`,
+      description: "Preset yang dihapus tidak dapat dikembalikan.",
+      confirmLabel: "Hapus",
+      tone: "danger",
+    });
+    if (!ok) return;
+    const next = savedPresets.filter((p) => p.name !== selectedPreset);
+    try {
+      localStorage.setItem(PRESETS_KEY, JSON.stringify(next));
+    } catch {
+      toast.error("Gagal menghapus preset.");
+      return;
+    }
+    setSavedPresets(next);
+    toast.success(`Preset "${selectedPreset}" dihapus.`);
+    setSelectedPreset("");
+  };
 
   const handleFilesSelected = async (files: File[]) => {
     const added: BatchItem[] = [];
@@ -403,6 +547,75 @@ export function BatchPage() {
           </ul>
         </div>
       )}
+
+      <div className={optCls}>
+        <p className="text-sm font-semibold text-slate-200">Preset</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Muat preset"
+            className={`${inputCls} md:w-64`}
+            value={selectedPreset}
+            disabled={isRunning}
+            onChange={(e) => handleLoadPreset(e.target.value)}
+          >
+            <option value="">Pilih preset...</option>
+            <optgroup label="Bawaan">
+              {BUILTIN_PRESETS.map((p) => (
+                <option key={p.name} value={p.name}>
+                  {p.name}
+                </option>
+              ))}
+            </optgroup>
+            {savedPresets.length > 0 && (
+              <optgroup label="Tersimpan">
+                {savedPresets.map((p) => (
+                  <option key={p.name} value={p.name}>
+                    {p.name}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+          </select>
+          <button
+            type="button"
+            aria-label="Hapus preset"
+            disabled={isRunning || !selectedPreset || isBuiltin}
+            title={isBuiltin ? "Preset bawaan tidak dapat dihapus" : undefined}
+            onClick={handleDeletePreset}
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-rose-400 disabled:opacity-40"
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            aria-label="Nama preset"
+            className={`${inputCls} md:w-64`}
+            value={presetName}
+            maxLength={40}
+            placeholder="Nama preset baru (1-40 karakter)"
+            onChange={(e) => {
+              setPresetName(e.target.value);
+              setPresetError(null);
+            }}
+          />
+          <button
+            type="button"
+            onClick={handleSavePreset}
+            className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+          >
+            Simpan Preset
+          </button>
+        </div>
+        {presetError && (
+          <p role="alert" className="text-xs text-rose-300">
+            {presetError}
+          </p>
+        )}
+        <p className="text-xs text-slate-500">
+          Kata sandi tidak pernah disimpan dalam preset.
+        </p>
+      </div>
 
       <div className="grid gap-3 md:grid-cols-2">
         <div className={optCls}>

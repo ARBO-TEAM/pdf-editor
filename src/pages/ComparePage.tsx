@@ -161,6 +161,85 @@ async function canvasToPngBytes(
   return new Uint8Array(await blob.arrayBuffer());
 }
 
+type SummaryStatus =
+  "Sama" | "Berubah" | "Banyak Berubah" | "Hanya di A" | "Hanya di B";
+
+interface SummaryRow {
+  page: number;
+  diffPercent: number | null;
+  status: SummaryStatus;
+}
+
+const SUMMARY_ZOOM = 0.5;
+
+function classifyDiff(percent: number): SummaryStatus {
+  if (percent < 0.1) return "Sama";
+  if (percent <= 2) return "Berubah";
+  return "Banyak Berubah";
+}
+
+function computeInkDiffRatio(
+  dataA: Uint8ClampedArray,
+  dataB: Uint8ClampedArray,
+  totalPixels: number,
+): number {
+  let changed = 0;
+  for (let i = 0; i < totalPixels; i++) {
+    const o = i * 4;
+    const rawA =
+      1 -
+      (0.299 * (dataA[o] ?? 255) +
+        0.587 * (dataA[o + 1] ?? 255) +
+        0.114 * (dataA[o + 2] ?? 255)) /
+        255;
+    const rawB =
+      1 -
+      (0.299 * (dataB[o] ?? 255) +
+        0.587 * (dataB[o + 1] ?? 255) +
+        0.114 * (dataB[o + 2] ?? 255)) /
+        255;
+    const inkA = rawA < NOISE_INK_THRESHOLD ? 0 : Math.min(1, rawA);
+    const inkB = rawB < NOISE_INK_THRESHOLD ? 0 : Math.min(1, rawB);
+    if (Math.abs(inkA - inkB) > DIFF_INK_THRESHOLD) changed += 1;
+  }
+  return (changed / Math.max(1, totalPixels)) * 100;
+}
+
+async function diffPagePair(
+  a: PDFDocumentProxy,
+  b: PDFDocumentProxy,
+  page: number,
+): Promise<number> {
+  const offA = document.createElement("canvas");
+  const offB = document.createElement("canvas");
+  await renderPageToCanvas(a, page, offA, SUMMARY_ZOOM);
+  await renderPageToCanvas(b, page, offB, SUMMARY_ZOOM);
+  const width = Math.max(offA.width, offB.width);
+  const height = Math.max(offA.height, offB.height);
+  const norm = (src: HTMLCanvasElement) => {
+    const c = document.createElement("canvas");
+    c.width = width;
+    c.height = height;
+    const ctx = c.getContext("2d");
+    if (!ctx) throw new Error("Kanvas 2D tidak tersedia.");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(src, 0, 0);
+    return ctx.getImageData(0, 0, width, height).data;
+  };
+  return computeInkDiffRatio(norm(offA), norm(offB), width * height);
+}
+
+function summaryToCsv(rows: SummaryRow[]): string {
+  const lines = ["Halaman,Perbedaan (%),Status"];
+  for (const r of rows) {
+    lines.push(
+      `${r.page},${r.diffPercent === null ? "" : r.diffPercent.toFixed(2)},${r.status}`,
+    );
+  }
+  return `\uFEFF${lines.join("\r\n")}\r\n`;
+}
+
 export function ComparePage() {
   const [slotA, setSlotA] = useState<CompareSlot | null>(null);
   const [slotB, setSlotB] = useState<CompareSlot | null>(null);
@@ -195,6 +274,19 @@ export function ComparePage() {
   const renderTicketRef = useRef(0);
   const alignTicketRef = useRef(0);
   const exportTicketRef = useRef(0);
+  const summaryTicketRef = useRef(0);
+  const [summaryRows, setSummaryRows] = useState<SummaryRow[] | null>(null);
+  const [isSummarizing, setIsSummarizing] = useState(false);
+  const [summaryProgress, setSummaryProgress] = useState(0);
+
+  useEffect(() => {
+    setSummaryRows(null);
+    setIsSummarizing(false);
+    setSummaryProgress(0);
+    return () => {
+      summaryTicketRef.current += 1;
+    };
+  }, [slotA, slotB]);
 
   useEffect(() => {
     return () => {
@@ -481,6 +573,72 @@ export function ComparePage() {
         setIsExporting(false);
       }
     }
+  };
+
+  const handleSummarize = async () => {
+    if (!slotA || !slotB || isSummarizing) return;
+    const ticket = ++summaryTicketRef.current;
+    const total = Math.max(slotA.numPages, slotB.numPages);
+    const rows: SummaryRow[] = [];
+    setIsSummarizing(true);
+    setSummaryRows(null);
+    setSummaryProgress(0);
+    try {
+      for (let page = 1; page <= total; page++) {
+        if (ticket !== summaryTicketRef.current) return;
+        if (page > slotA.numPages) {
+          rows.push({ page, diffPercent: null, status: "Hanya di B" });
+        } else if (page > slotB.numPages) {
+          rows.push({ page, diffPercent: null, status: "Hanya di A" });
+        } else {
+          const percent = await diffPagePair(slotA.proxy, slotB.proxy, page);
+          rows.push({
+            page,
+            diffPercent: percent,
+            status: classifyDiff(percent),
+          });
+        }
+        if (ticket !== summaryTicketRef.current) return;
+        setSummaryProgress(page / total);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      if (ticket !== summaryTicketRef.current) return;
+      setSummaryRows(rows);
+      const count = (s: SummaryStatus) =>
+        rows.filter((r) => r.status === s).length;
+      toast.success(
+        `Ringkasan selesai: ${count("Sama")} sama, ${count("Berubah")} berubah, ${count("Banyak Berubah")} banyak berubah, ${count("Hanya di A") + count("Hanya di B")} hanya di satu dokumen.`,
+      );
+    } catch (err) {
+      if (ticket === summaryTicketRef.current) {
+        toast.error(
+          err instanceof Error ? err.message : "Gagal membuat ringkasan.",
+        );
+      }
+    } finally {
+      if (ticket === summaryTicketRef.current) {
+        setIsSummarizing(false);
+      }
+    }
+  };
+
+  const handleCancelSummary = () => {
+    summaryTicketRef.current += 1;
+    setIsSummarizing(false);
+    setSummaryProgress(0);
+  };
+
+  const handleDownloadSummary = () => {
+    if (!summaryRows) return;
+    const blob = new Blob([summaryToCsv(summaryRows)], {
+      type: "text/csv;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "ringkasan-perubahan.csv";
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const goToSyncedPage = (nextPage: number) => {
@@ -786,6 +944,20 @@ export function ComparePage() {
                 </span>
               </button>
 
+              <button
+                type="button"
+                onClick={() => void handleSummarize()}
+                disabled={isSummarizing}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-100 transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {isSummarizing ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Diff className="h-3.5 w-3.5" />
+                )}
+                <span>Ringkasan Perubahan</span>
+              </button>
+
               <div className="flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-950 p-1">
                 <button
                   type="button"
@@ -837,6 +1009,90 @@ export function ComparePage() {
               </div>
             </div>
           </div>
+
+          {(isSummarizing || summaryRows) && (
+            <div className="space-y-3 rounded-2xl border border-slate-800/80 bg-slate-900/70 px-4 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-slate-100">
+                  Tabel Ringkasan Perubahan
+                </h3>
+                {summaryRows && (
+                  <button
+                    type="button"
+                    onClick={handleDownloadSummary}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-100 hover:bg-slate-700"
+                  >
+                    <FileDown className="h-3.5 w-3.5" />
+                    Unduh Ringkasan (.csv)
+                  </button>
+                )}
+              </div>
+              {isSummarizing && (
+                <div className="flex items-center gap-3">
+                  <progress
+                    aria-label="Kemajuan ringkasan"
+                    value={Math.round(summaryProgress * 100)}
+                    max={100}
+                    className="h-2 flex-1"
+                  />
+                  <span className="text-xs text-slate-300">
+                    {Math.round(summaryProgress * 100)}%
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleCancelSummary}
+                    className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-700"
+                  >
+                    Batal
+                  </button>
+                </div>
+              )}
+              {summaryRows && (
+                <div className="max-h-72 overflow-auto">
+                  <table className="w-full text-left text-xs text-slate-200">
+                    <thead className="sticky top-0 bg-slate-900 text-slate-400">
+                      <tr>
+                        <th className="px-2 py-1.5 font-medium">Halaman</th>
+                        <th className="px-2 py-1.5 font-medium">
+                          Perbedaan (%)
+                        </th>
+                        <th className="px-2 py-1.5 font-medium">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {summaryRows.map((row) => (
+                        <tr
+                          key={row.page}
+                          className="cursor-pointer border-t border-slate-800 hover:bg-slate-800/60"
+                          onClick={() => goToSyncedPage(row.page)}
+                        >
+                          <td className="px-2 py-1.5">
+                            <button
+                              type="button"
+                              aria-label={`Buka halaman ${row.page}`}
+                              className="font-medium text-indigo-300 hover:underline"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                goToSyncedPage(row.page);
+                              }}
+                            >
+                              {row.page}
+                            </button>
+                          </td>
+                          <td className="px-2 py-1.5 font-mono">
+                            {row.diffPercent === null
+                              ? "-"
+                              : row.diffPercent.toFixed(2)}
+                          </td>
+                          <td className="px-2 py-1.5">{row.status}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
 
           {mode === "overlay-rb" && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800/80 bg-slate-900/70 px-4 py-3">

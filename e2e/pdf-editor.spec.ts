@@ -1,9 +1,10 @@
-import { readFile } from "node:fs/promises";
+﻿import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { PDFDict, PDFDocument, PDFName, StandardFonts } from "pdf-lib";
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
+import { applyPdfOutlines } from "../src/lib/pdf-outlines";
 
 const STANDARD_FONT_DATA_URL = `${
   pathToFileURL(path.resolve("node_modules/pdfjs-dist/standard_fonts")).href
@@ -11,6 +12,7 @@ const STANDARD_FONT_DATA_URL = `${
 
 const EXPECTED_GROUPS = [
   "UMUM",
+  "PROYEK",
   "ATUR HALAMAN",
   "EDIT",
   "KEAMANAN",
@@ -22,6 +24,11 @@ const EXPECTED_TOOL_LABELS = [
   "Viewer",
   "Bandingkan",
   "Ukur & Takeoff",
+  "Rekap RAB",
+  "Kurva-S",
+  "Tracker Revisi",
+  "Pembuat BAST",
+  "Laporan Foto",
   "Gabung",
   "Pisah",
   "Kelola",
@@ -1531,6 +1538,322 @@ test.describe("PDF Studio E2E", () => {
     await expect(
       page.getByLabel("Tambahkan bookmark PDF (navigasi cepat)"),
     ).toBeChecked();
+
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("12. Proyek & Lelang group: Rekap RAB, Kurva-S, Tracker Revisi, BAST, Laporan Foto", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+
+    await page.goto("/");
+    const nav = page.getByRole("navigation", { name: "Navigasi alat PDF" });
+    await expect(
+      nav.getByRole("heading", { name: "PROYEK", exact: true }),
+    ).toBeVisible();
+    for (const label of [
+      "Ukur & Takeoff",
+      "Rekap RAB",
+      "Kurva-S",
+      "Tracker Revisi",
+      "Pembuat BAST",
+      "Laporan Foto",
+      "Audit Lelang",
+    ]) {
+      await expect(
+        nav.getByRole("button", { name: label, exact: true }),
+      ).toBeVisible();
+    }
+
+    // --- Rekap RAB ---
+    const takeoffCsv = [
+      "No,Dokumen,Halaman,Tipe,Piece Mark / Label,Panjang (m),Luas (m2),Tebal (mm),Volume Beton (m3),Estimasi Berat (ton),Jumlah Unit,Kategori RAB",
+      "1,denah.pdf,1,area,PD-1,,10,,,,,Pondasi",
+      "2,denah.pdf,1,area,PW-1,,5,,,,,Panel Dinding Precast",
+      "TOTAL,,,,,,15,,,,,",
+    ].join("\n");
+    await page.goto("/rab");
+    await page.locator('input[type="file"]').setInputFiles({
+      name: "takeoff.csv",
+      mimeType: "text/csv",
+      buffer: Buffer.from(takeoffCsv, "utf8"),
+    });
+    await expect(page.getByLabel("Uraian baris 1")).toHaveValue("Pondasi");
+    await expect(page.getByLabel("Uraian baris 2")).toHaveValue(
+      "Panel Dinding Precast",
+    );
+    const rabProject = "Gedung Serbaguna Uji RAB";
+    await page.getByLabel("Nama Proyek", { exact: true }).fill(rabProject);
+    await page.getByLabel("Paket Pekerjaan", { exact: true }).fill("Paket A");
+    await page.getByLabel("Disusun oleh", { exact: true }).fill("Budi");
+    await page.getByLabel("Harga satuan baris 1").fill("100000");
+    await page.getByLabel("Harga satuan baris 2").fill("200000");
+    await expect(
+      page
+        .locator("dt", { hasText: /^Total$/ })
+        .locator("xpath=following-sibling::dd"),
+    ).toContainText("Rp");
+    await expect(page.getByText(/Terbilang:/)).toBeVisible();
+    await expect(page.getByText(/Terbilang:\s*\S+/)).toBeVisible();
+    await page.getByRole("button", { name: "Buat PDF RAB" }).click();
+    const rabDl = await downloadFromRelayBar(page);
+    const rabText = (await extractPdfPagesText(rabDl.bytes)).join(" ");
+    expect(rabText).toContain(rabProject);
+
+    // --- Kurva-S ---
+    await page.goto("/kurva-s");
+    await page.getByLabel(/^Nama proyek/).fill("Proyek Kurva Uji");
+    await page.getByLabel(/^Nama paket/).fill("Paket S");
+    await page.getByLabel(/Durasi \(minggu/).fill("4");
+    await page.getByLabel("Uraian item 1").fill("Struktur");
+    await page.getByLabel("Bobot item 1").fill("60");
+    await page.getByLabel("Minggu mulai item 1").fill("1");
+    await page.getByLabel("Minggu selesai item 1").fill("4");
+    await page.getByRole("button", { name: /Tambah item/ }).click();
+    await page.getByLabel("Uraian item 2").fill("Arsitektur");
+    await page.getByLabel("Bobot item 2").fill("40");
+    await page.getByLabel("Minggu mulai item 2").fill("1");
+    await page.getByLabel("Minggu selesai item 2").fill("4");
+    await page.getByLabel(/Laporan sampai minggu ke-/).fill("2");
+    await page.getByLabel("Minggu 1 (%)").fill("10");
+    await page.getByLabel("Minggu 2 (%)").fill("30");
+    await expect(
+      page.getByRole("img", { name: "Grafik Kurva-S rencana dan realisasi" }),
+    ).toBeVisible();
+    await expect(page.getByText(/Total bobot:/)).toContainText("100.00%");
+    await page
+      .getByRole("button", { name: /Buat PDF Laporan Kurva-S/ })
+      .click();
+    const scurveDl = await downloadFromRelayBar(page);
+    const scurveDoc = await PDFDocument.load(scurveDl.bytes);
+    expect(scurveDoc.getPageCount()).toBeGreaterThanOrEqual(2);
+
+    // --- Tracker Revisi ---
+    const createTitleBlockPdf = async (rev: string): Promise<Buffer> => {
+      const doc = await PDFDocument.create();
+      const font = await doc.embedFont(StandardFonts.Helvetica);
+      const pg = doc.addPage([595, 842]);
+      pg.drawText("NO. GAMBAR: PC-W101", { x: 380, y: 140, size: 10, font });
+      pg.drawText("JUDUL: PANEL DINDING", { x: 380, y: 120, size: 10, font });
+      pg.drawText(`REV: ${rev}`, { x: 380, y: 100, size: 10, font });
+      return Buffer.from(await doc.save());
+    };
+    await page.goto("/revisi");
+    await page.getByRole("button", { name: "Bandingkan Dua Paket" }).click();
+    const revInputs = page.locator('input[type="file"]');
+    await uploadPdf(
+      revInputs.nth(0),
+      await createTitleBlockPdf("R1"),
+      "lama.pdf",
+    );
+    await expect(page.getByText("lama.pdf", { exact: true })).toBeVisible();
+    await uploadPdf(
+      revInputs.nth(1),
+      await createTitleBlockPdf("R2"),
+      "baru.pdf",
+    );
+    await expect(page.getByText("baru.pdf", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Pindai Kop Gambar" }).click();
+    await expect(page.getByText("Revisi Berubah (1)")).toBeVisible();
+    await expect(page.getByText(/PC-W101/).first()).toBeVisible();
+
+    // --- BAST ---
+    const bastNomor = "BA/PHO/001/2026";
+    await page.goto("/bast");
+    await page
+      .getByLabel("Jenis Dokumen")
+      .selectOption({ label: "BAST I / PHO (Provisional Hand Over)" });
+    await page.getByLabel("Nomor BA", { exact: true }).fill(bastNomor);
+    await page.getByLabel("Lokasi", { exact: true }).fill("Jakarta");
+    await page.getByLabel("Nama Proyek", { exact: true }).fill("Proyek BAST");
+    await page.getByLabel("Paket Pekerjaan", { exact: true }).fill("Paket B");
+    await page.getByLabel("Nomor Kontrak", { exact: true }).fill("KTR-77");
+    const pihak1 = page.getByRole("group", { name: "Pihak Pertama" });
+    await pihak1.getByLabel("Nama", { exact: true }).fill("Andi");
+    await pihak1.getByLabel("Instansi", { exact: true }).fill("Dinas PU");
+    const pihak2 = page.getByRole("group", { name: "Pihak Kedua" });
+    await pihak2.getByLabel("Nama", { exact: true }).fill("Siti");
+    await pihak2.getByLabel("Perusahaan", { exact: true }).fill("PT Beton");
+    await expect(
+      page.getByRole("heading", {
+        name: "BERITA ACARA SERAH TERIMA PERTAMA PEKERJAAN (PHO)",
+      }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Buat PDF BAST" }).click();
+    const bastDl = await downloadFromRelayBar(page);
+    const bastText = (await extractPdfPagesText(bastDl.bytes)).join(" ");
+    expect(bastText).toContain("BERITA ACARA");
+    expect(bastText).toContain(bastNomor);
+
+    // --- Laporan Foto ---
+    const pngBytes = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAADklEQVR4nGP4z8DwH4kBAL7fB/2pY2uLAAAAAElFTkSuQmCC",
+      "base64",
+    );
+    await page.goto("/laporan");
+    await page.getByLabel(/^Nama proyek/).fill("Proyek Foto");
+    await page.getByLabel(/^Paket/).fill("Paket F");
+    await page.getByLabel(/^Lokasi/).fill("Bandung");
+    await page.getByLabel(/^Kontraktor/).fill("PT Kontraktor");
+    await page.getByLabel(/^Konsultan pengawas/).fill("PT Konsultan");
+    const photoInput = page.locator('input[type="file"]');
+    await photoInput.setInputFiles({
+      name: "foto1.png",
+      mimeType: "image/png",
+      buffer: pngBytes,
+    });
+    await expect(page.getByAltText("Foto 1")).toBeVisible();
+    await photoInput.setInputFiles({
+      name: "foto2.png",
+      mimeType: "image/png",
+      buffer: pngBytes,
+    });
+    await expect(page.getByAltText("Foto 2")).toBeVisible();
+    await page.getByLabel("Keterangan").first().fill("Pengecoran kolom");
+    await page.getByRole("button", { name: "Buat Laporan PDF" }).click();
+    const laporanDl = await downloadFromRelayBar(page);
+    const laporanDoc = await PDFDocument.load(laporanDl.bytes);
+    expect(laporanDoc.getPageCount()).toBeGreaterThanOrEqual(2);
+    const laporanText = (await extractPdfPagesText(laporanDl.bytes)).join(" ");
+    expect(laporanText).toContain("LAPORAN HARIAN");
+
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("13. Improved modules: paraf banyak halaman + Meterai, Compare ringkasan, palette document search, batch presets, viewer bookmarks", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+
+    // --- Paraf banyak halaman + Meterai ---
+    const threePagePdf = await createTextPdf(["Satu", "Dua", "Tiga"]);
+    await page.goto("/sign");
+    await uploadPdf(
+      page.locator('input[type="file"]').first(),
+      threePagePdf,
+      "tiga.pdf",
+    );
+    await page.getByRole("button", { name: "Ketik", exact: true }).click();
+    await page.getByLabel("Ketik nama atau paraf").fill("AB");
+    await expect(page.getByAltText("Pratinjau ketik")).toBeVisible();
+    await page.getByRole("button", { name: "Paraf Banyak Halaman" }).click();
+    await page.getByLabel("Mode halaman").selectOption("all");
+    await expect(page.getByLabel("Posisi Meterai")).toBeVisible();
+    await expect(page.getByLabel("Halaman Meterai")).toBeVisible();
+    await page.getByLabel("Tampilkan panduan area Meterai").check();
+    await page
+      .getByRole("button", { name: "Terapkan Paraf ke Banyak Halaman" })
+      .click();
+    const parafDl = await downloadFromRelayBar(page);
+    const parafDoc = await PDFDocument.load(parafDl.bytes);
+    expect(parafDoc.getPageCount()).toBe(3);
+
+    // --- Compare: Ringkasan Perubahan ---
+    const compA = await createTextPdf(["Versi Asli"]);
+    const compB = await createTextPdf(["Versi Revisi Berbeda"]);
+    await page.goto("/compare");
+    await uploadPdf(
+      page.locator('input[type="file"]').first(),
+      compA,
+      "ca.pdf",
+    );
+    await expect(page.getByText("ca.pdf", { exact: true })).toBeVisible();
+    await uploadPdf(
+      page.locator('input[type="file"]').first(),
+      compB,
+      "cb.pdf",
+    );
+    await expect(page.getByText("cb.pdf", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Ringkasan Perubahan" }).click();
+    await expect(page.getByText("Tabel Ringkasan Perubahan")).toBeVisible();
+    await expect(
+      page
+        .locator("tbody tr td")
+        .filter({ hasText: /^(Sama|Berubah|Banyak Berubah)$/ })
+        .first(),
+    ).toBeVisible({ timeout: 30000 });
+
+    // --- Palette document search ---
+    const searchPdf = await createTextPdf(["Anggaran Pondasi Kolom Utama"]);
+    await page.goto("/");
+    await uploadPdf(
+      page.locator('input[type="file"]').first(),
+      searchPdf,
+      "cari-palet.pdf",
+    );
+    await expect(page.getByText("cari-palet.pdf").first()).toBeVisible();
+    await page.keyboard.press("Control+k");
+    const palette = page.getByRole("dialog", {
+      name: "Palet perintah navigasi",
+    });
+    await expect(palette).toBeVisible();
+    await palette.getByPlaceholder(/Cari alat PDF/i).fill("Pondasi");
+    const docSection = palette.getByRole("region", {
+      name: "Di dokumen aktif",
+    });
+    await expect(docSection).toBeVisible();
+    await docSection.getByRole("button", { name: /Halaman 1/ }).click();
+    await expect(page).toHaveURL(/\/viewer$/);
+
+    // --- Batch presets ---
+    await page.goto("/batch");
+    await page.getByLabel("Nama preset").fill("Preset Uji E2E");
+    await page.getByRole("button", { name: "Simpan Preset" }).click();
+    await expect(
+      page.getByLabel("Muat preset").locator("option", {
+        hasText: "Preset Uji E2E",
+      }),
+    ).toHaveCount(1);
+    await page.getByLabel("Muat preset").selectOption("Paket Lelang Standar");
+    await expect(page.getByLabel("Watermark", { exact: true })).toBeChecked();
+    await expect(page.getByLabel("Teks watermark")).toHaveValue(
+      "DOKUMEN PENAWARAN",
+    );
+
+    // --- Viewer bookmarks ---
+    const outlineDoc = await PDFDocument.create();
+    outlineDoc.addPage([595, 842]);
+    outlineDoc.addPage([595, 842]);
+    applyPdfOutlines(outlineDoc, [
+      { title: "Bab Pendahuluan", pageIndex: 0 },
+      { title: "Bab Penutup", pageIndex: 1 },
+    ]);
+    const outlinePdf = Buffer.from(await outlineDoc.save());
+    await page.goto("/viewer");
+    await uploadPdf(
+      page.locator('input[type="file"]'),
+      outlinePdf,
+      "outline.pdf",
+    );
+    await expect(page.getByRole("button", { name: /Bookmark/ })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /Bab Pendahuluan/ }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /Bab Penutup/ }),
+    ).toBeVisible();
+
+    // --- OCR RAB preset + skew slider ---
+    await page.goto("/ocr");
+    await uploadPdf(
+      page.locator('input[type="file"]'),
+      threePagePdf,
+      "ocr_rab.pdf",
+    );
+    await page
+      .getByRole("button", { name: /Tabel ke Spreadsheet \(\.csv\)/ })
+      .click();
+    await expect(
+      page.getByRole("button", { name: /RAB \/ Daftar Kuantitas/ }),
+    ).toBeVisible();
+    await expect(page.getByLabel(/Luruskan miring/)).toBeVisible();
 
     expect(consoleErrors).toEqual([]);
   });

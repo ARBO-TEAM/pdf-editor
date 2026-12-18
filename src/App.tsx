@@ -116,6 +116,17 @@ const ConvertPage = lazyPage(
 );
 const OcrPage = lazyPage(() => import("./pages/OcrPage"), "OcrPage");
 const AuditPage = lazyPage(() => import("./pages/AuditPage"), "AuditPage");
+const RabPage = lazyPage(() => import("./pages/RabPage"), "RabPage");
+const SCurvePage = lazyPage(() => import("./pages/SCurvePage"), "SCurvePage");
+const RevisionPage = lazyPage(
+  () => import("./pages/RevisionPage"),
+  "RevisionPage",
+);
+const BastPage = lazyPage(() => import("./pages/BastPage"), "BastPage");
+const DailyReportPage = lazyPage(
+  () => import("./pages/DailyReportPage"),
+  "DailyReportPage",
+);
 const BatchPage = lazyPage(() => import("./pages/BatchPage"), "BatchPage");
 const FormBuilderPage = lazyPage(
   () => import("./pages/FormBuilderPage"),
@@ -147,6 +158,11 @@ const ROUTE_COMPONENTS: Record<string, LazyExoticComponent<ComponentType>> = {
   "/convert": ConvertPage,
   "/ocr": OcrPage,
   "/audit": AuditPage,
+  "/rab": RabPage,
+  "/kurva-s": SCurvePage,
+  "/revisi": RevisionPage,
+  "/bast": BastPage,
+  "/laporan": DailyReportPage,
   "/batch": BatchPage,
   "/form-builder": FormBuilderPage,
 };
