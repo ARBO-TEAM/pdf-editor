@@ -1,11 +1,26 @@
-const CACHE_NAME = "pdf-studio-v1";
-const APP_SHELL = ["/", "/index.html", "/manifest.json", "/icon.svg"];
+const CACHE_NAME = "pdf-studio-v2";
+const APP_SHELL = ["/", "/manifest.json", "/icon.svg"];
+
+function isHtmlResponse(response) {
+  const contentType = response.headers.get("content-type") || "";
+  return contentType.toLowerCase().includes("text/html");
+}
+
+function isAssetPath(pathname) {
+  return (
+    pathname.startsWith("/assets/") || /\.(?:m?js|css|wasm)$/i.test(pathname)
+  );
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(APP_SHELL))
+      .then((cache) =>
+        Promise.allSettled(
+          APP_SHELL.map((asset) => cache.add(asset).catch(() => {})),
+        ),
+      )
       .then(() => self.skipWaiting()),
   );
 });
@@ -31,27 +46,61 @@ self.addEventListener("fetch", (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  if (url.pathname === "/sw.js") return;
 
   if (request.mode === "navigate") {
     event.respondWith(
-      fetch(request)
+      fetch(request, { cache: "no-store" })
         .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          if (response.ok && isHtmlResponse(response)) {
+            const copy = response.clone();
+            caches
+              .open(CACHE_NAME)
+              .then((cache) => cache.put("/index.html", copy))
+              .catch(() => {});
+          }
           return response;
         })
-        .catch(() => caches.match("/index.html")),
+        .catch(async () => {
+          return (
+            (await caches.match("/index.html")) ||
+            (await caches.match("/")) ||
+            new Response("Offline", {
+              status: 503,
+              statusText: "Service Unavailable",
+              headers: { "Content-Type": "text/plain" },
+            })
+          );
+        }),
     );
     return;
   }
 
   event.respondWith(
     caches.match(request).then((cached) => {
-      if (cached) return cached;
+      if (cached && !isHtmlResponse(cached)) {
+        return cached;
+      }
+      if (cached) {
+        caches
+          .open(CACHE_NAME)
+          .then((cache) => cache.delete(request))
+          .catch(() => {});
+      }
       return fetch(request).then((response) => {
-        if (response.ok) {
+        if (isHtmlResponse(response) && isAssetPath(url.pathname)) {
+          return new Response("Stale deployment asset", {
+            status: 404,
+            statusText: "Not Found",
+            headers: { "Content-Type": "text/plain" },
+          });
+        }
+        if (response.ok && !isHtmlResponse(response)) {
           const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          caches
+            .open(CACHE_NAME)
+            .then((cache) => cache.put(request, copy))
+            .catch(() => {});
         }
         return response;
       });

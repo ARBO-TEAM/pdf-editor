@@ -1036,4 +1036,184 @@ test.describe("PDF Studio E2E", () => {
     expect(stampedTexts[0] ?? "").toContain("APPROVED");
     expect(stampedTexts[0] ?? "").toContain("QA-PRECAST");
   });
+
+  test("9. Direct /sign load, canvas interaction, SW v2 stale-asset guard, and chunk-load recovery", async ({
+    page,
+    context,
+  }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        consoleErrors.push(msg.text());
+      }
+    });
+    page.on("pageerror", (err) => {
+      pageErrors.push(err.message);
+    });
+
+    await page.goto("/sign");
+    await expect(
+      page.getByRole("heading", { name: "Tanda Tangan PDF" }),
+    ).toBeVisible();
+
+    const drawCanvas = page.locator("canvas.cursor-crosshair");
+    await waitForCanvasSized(drawCanvas);
+
+    const saveBtn = page.getByRole("button", { name: /Simpan ke Daftar/ });
+    await expect(saveBtn).toBeDisabled();
+
+    const drawBox = await drawCanvas.boundingBox();
+    if (!drawBox) {
+      throw new Error("Sign draw canvas bounding box unavailable");
+    }
+    await page.mouse.move(
+      drawBox.x + drawBox.width * 0.2,
+      drawBox.y + drawBox.height * 0.4,
+    );
+    await page.mouse.down();
+    await page.mouse.move(
+      drawBox.x + drawBox.width * 0.8,
+      drawBox.y + drawBox.height * 0.6,
+      { steps: 5 },
+    );
+    await page.mouse.up();
+
+    await expect(saveBtn).toBeEnabled();
+    await page.getByLabel("Nama tanda tangan").fill("Coretan Langsung");
+    await saveBtn.click();
+    await expect(page.getByText("Coretan Langsung")).toBeVisible();
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+
+    await page.evaluate(async () => {
+      await navigator.serviceWorker.ready;
+    });
+    await expect
+      .poll(() =>
+        page.evaluate(() => Boolean(navigator.serviceWorker.controller)),
+      )
+      .toBe(true);
+
+    const cacheKeys = await page.evaluate(() => caches.keys());
+    expect(cacheKeys).toContain("pdf-studio-v2");
+    expect(cacheKeys).not.toContain("pdf-studio-v1");
+
+    const staleFallbackHtml =
+      "<!doctype html><html><body>SPA fallback</body></html>";
+    await context.route("**/assets/stale-*-chunk-test.js", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "text/html",
+        body: staleFallbackHtml,
+      });
+    });
+
+    const swGuardResult = await page.evaluate(async () => {
+      const cache = await caches.open("pdf-studio-v2");
+      await cache.put(
+        "/assets/stale-cached-chunk-test.js",
+        new Response("<html>poisoned</html>", {
+          status: 200,
+          headers: { "Content-Type": "text/html" },
+        }),
+      );
+
+      const uncachedRes = await fetch("/assets/stale-old-chunk-test.js");
+      const uncachedBody = await uncachedRes.text();
+      const uncachedStored = await caches.match(
+        "/assets/stale-old-chunk-test.js",
+      );
+
+      const poisonedRes = await fetch("/assets/stale-cached-chunk-test.js");
+      const poisonedBody = await poisonedRes.text();
+      const poisonedStored = await caches.match(
+        "/assets/stale-cached-chunk-test.js",
+      );
+
+      return {
+        uncachedStatus: uncachedRes.status,
+        uncachedContentType: uncachedRes.headers.get("content-type"),
+        uncachedBody,
+        uncachedStored: Boolean(uncachedStored),
+        poisonedStatus: poisonedRes.status,
+        poisonedContentType: poisonedRes.headers.get("content-type"),
+        poisonedBody,
+        poisonedStored: Boolean(poisonedStored),
+      };
+    });
+
+    expect(swGuardResult.uncachedStatus).toBe(404);
+    expect(swGuardResult.uncachedContentType).toContain("text/plain");
+    expect(swGuardResult.uncachedBody).toBe("Stale deployment asset");
+    expect(swGuardResult.uncachedStored).toBe(false);
+
+    expect(swGuardResult.poisonedStatus).toBe(404);
+    expect(swGuardResult.poisonedContentType).toContain("text/plain");
+    expect(swGuardResult.poisonedBody).toBe("Stale deployment asset");
+    expect(swGuardResult.poisonedStored).toBe(false);
+
+    await context.unroute("**/assets/stale-*-chunk-test.js");
+
+    let redactChunkAttempts = 0;
+    await context.route("**/assets/RedactPage-*.js", async (route) => {
+      redactChunkAttempts += 1;
+      if (redactChunkAttempts === 1) {
+        await route.fulfill({
+          status: 200,
+          contentType: "text/html",
+          body: staleFallbackHtml,
+        });
+        return;
+      }
+      await route.continue();
+    });
+
+    await page.goto("/redact");
+    await expect(
+      page.getByRole("heading", { name: "Redaksi Permanen" }),
+    ).toBeVisible();
+    expect(redactChunkAttempts).toBe(2);
+    const reloadFlagAfterRecovery = await page.evaluate(() =>
+      sessionStorage.getItem("pdf-studio-chunk-reload"),
+    );
+    expect(reloadFlagAfterRecovery).toBeNull();
+    await context.unroute("**/assets/RedactPage-*.js");
+
+    await context.route("**/assets/UnlockPage-*.js", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "text/html",
+        body: staleFallbackHtml,
+      });
+    });
+
+    await page.goto("/unlock");
+    await expect(
+      page.getByRole("heading", { name: "Halaman gagal dimuat" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Muat Ulang Halaman" }),
+    ).toBeVisible();
+    const goHomeBtn = page.getByRole("button", { name: "Kembali ke Beranda" });
+    await expect(goHomeBtn).toBeVisible();
+
+    await goHomeBtn.click();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(
+      page.getByRole("heading", { name: "Studio PDF Privat di Browser Anda" }),
+    ).toBeVisible();
+
+    await page.goto("/unlock");
+    await expect(
+      page.getByRole("heading", { name: "Halaman gagal dimuat" }),
+    ).toBeVisible();
+    await context.unroute("**/assets/UnlockPage-*.js");
+    await page.getByRole("button", { name: "Muat Ulang Halaman" }).click();
+    await expect(page).toHaveURL(/\/unlock$/);
+    await expect(
+      page.getByRole("heading", { name: "Buka Kunci PDF" }),
+    ).toBeVisible();
+  });
 });
