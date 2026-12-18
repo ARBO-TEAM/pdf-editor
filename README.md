@@ -20,11 +20,11 @@ Editor PDF privat yang berjalan 100% di browser tanpa mengunggah dokumen ke serv
 
 ### 1. UMUM
 
-| Alat           | Route      | Kemampuan Utama                                                                                                                               |
-| :------------- | :--------- | :-------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Beranda**    | `/`        | Dasbor 5 kategori alat, unggah cepat PDF, indikator status dokumen aktif & offline                                                            |
-| **Viewer**     | `/viewer`  | Penampil multi-halaman `pdfjs-dist`, zoom (`+`/`-`), navigasi keyboard, pencarian kata & pencarian semantik lokal (`Xenova/all-MiniLM-L6-v2`) |
-| **Bandingkan** | `/compare` | Perbandingan 2 PDF berdampingan atau mode **Selisih Piksel** dengan sinkronisasi scroll & zoom                                                |
+| Alat           | Route      | Kemampuan Utama                                                                                                                                            |
+| :------------- | :--------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Beranda**    | `/`        | Dasbor 5 kategori alat, unggah cepat PDF, indikator status dokumen aktif & offline                                                                         |
+| **Viewer**     | `/viewer`  | Penampil multi-halaman `pdfjs-dist`, zoom (`+`/`-`), navigasi keyboard, pencarian kata & pencarian semantik lokal (`Xenova/all-MiniLM-L6-v2`)              |
+| **Bandingkan** | `/compare` | Perbandingan 2 PDF berdampingan, mode **Selisih Piksel**, sinkronisasi scroll & zoom, serta pencocokan halaman bergeser via AI (`Xenova/all-MiniLM-L6-v2`) |
 
 ### 2. ATUR HALAMAN
 
@@ -38,14 +38,14 @@ Editor PDF privat yang berjalan 100% di browser tanpa mengunggah dokumen ke serv
 
 ### 3. EDIT
 
-| Alat                | Route            | Kemampuan Utama                                                                                                                                                          |
-| :------------------ | :--------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Edit**            | `/edit`          | Kanvas anotasi (`Teks`, `Sorot`, `Whiteout`, `Kotak`, `Coretan`), `Ctrl+Z`/`Ctrl+Y` undo/redo, auto-save draft ke `IndexedDB`                                            |
-| **Tanda tangan**    | `/sign`          | Coretan kanvas, unggah PNG/JPG/WebP dengan pembersihan latar instan & AI (`Xenova/modnet`), tulisan tangan, stempel tanggal, simpan hingga 8 tanda tangan di `IndexedDB` |
-| **Header & footer** | `/header-footer` | 6 zona teks atas & bawah dengan variabel dinamis `{page}`, `{total}`, `{date}`, `{filename}`                                                                             |
-| **Nomor halaman**   | `/page-numbers`  | Penomoran halaman otomatis berbagi engine layout dengan Header & Footer                                                                                                  |
-| **Watermark**       | `/watermark`     | Stempel teks dengan kontrol opasitas, ukuran font, rotasi, dan warna hex                                                                                                 |
-| **Isi formulir**    | `/fill-form`     | Deteksi & pengisian field AcroForm (`PDFTextField`, `PDFCheckBox`, `PDFDropdown`, `PDFRadioGroup`)                                                                       |
+| Alat                | Route            | Kemampuan Utama                                                                                                                                                                                         |
+| :------------------ | :--------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Edit**            | `/edit`          | Kanvas anotasi (`Teks`, `Sorot`, `Whiteout`, `Kotak`, `Coretan`), `Ctrl+Z`/`Ctrl+Y` undo/redo, auto-save draft ke `IndexedDB`                                                                           |
+| **Tanda tangan**    | `/sign`          | Coretan kanvas, unggah PNG/JPG/WebP dengan pembersihan latar instan & AI (`Xenova/modnet`), tulisan tangan, stempel QR verifikasi SHA-256, stempel tanggal, simpan hingga 8 tanda tangan di `IndexedDB` |
+| **Header & footer** | `/header-footer` | 6 zona teks atas & bawah dengan preset tata letak cepat & variabel dinamis `{page}`, `{total}`, `{date}`, `{filename}`                                                                                  |
+| **Nomor halaman**   | `/page-numbers`  | Penomoran halaman otomatis berbagi engine layout dengan Header & Footer                                                                                                                                 |
+| **Watermark**       | `/watermark`     | Stempel teks dengan preset cepat (`RAHASIA`, `DRAFT`, `SALINAN SESUAI ASLI`), opasitas, ukuran font, rotasi, dan warna hex                                                                              |
+| **Isi formulir**    | `/fill-form`     | Deteksi & pengisian field AcroForm (`PDFTextField`, `PDFCheckBox`, `PDFDropdown`, `PDFRadioGroup`)                                                                                                      |
 
 ### 4. KEAMANAN
 
@@ -58,12 +58,12 @@ Editor PDF privat yang berjalan 100% di browser tanpa mengunggah dokumen ke serv
 
 ### 5. OPTIMASI
 
-| Alat            | Route       | Kemampuan Utama                                                                                                                                                                          |
-| :-------------- | :---------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Kompres**     | `/compress` | Optimasi ukuran PDF melalui object stream `pdf-lib` atau kompresi flate `qpdf-wasm` dengan laporan persentase pengurangan                                                                |
-| **Ratakan PDF** | `/flatten`  | Mengunci seluruh field formulir dan anotasi menjadi halaman statis siap cetak/portal administrasi                                                                                        |
-| **Konversi**    | `/convert`  | PDF ke PNG/JPEG (ZIP), Gambar ke PDF, serta **Ekstrak Gambar Tertanam** dari operator list `pdfjs-dist`                                                                                  |
-| **OCR**         | `/ocr`      | Pengenalan teks lokal menggunakan `ppu-indra-ocr` (`IndraOcrService` di Web Worker + `onnxruntime-web`), output `.txt`, Markdown terstruktur (`.md`), atau PDF berlapis teks tersembunyi |
+| Alat            | Route       | Kemampuan Utama                                                                                                                                                                                     |
+| :-------------- | :---------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Kompres**     | `/compress` | Optimasi ukuran PDF melalui object stream `pdf-lib` atau kompresi flate `qpdf-wasm` dengan laporan persentase pengurangan                                                                           |
+| **Ratakan PDF** | `/flatten`  | Mengunci seluruh field formulir dan anotasi menjadi halaman statis siap cetak/portal administrasi                                                                                                   |
+| **Konversi**    | `/convert`  | PDF ke PNG/JPEG (ZIP), Gambar ke PDF, serta **Ekstrak Gambar Tertanam** dari operator list `pdfjs-dist`                                                                                             |
+| **OCR**         | `/ocr`      | Pengenalan teks lokal menggunakan `ppu-indra-ocr` (`IndraOcrService` + pra-pemrosesan kontras/hitam-putih), output `.txt`, Markdown (`.md`), tabel CSV (`.csv`), atau PDF berlapis teks tersembunyi |
 
 ---
 
@@ -99,6 +99,7 @@ Editor PDF privat yang berjalan 100% di browser tanpa mengunggah dokumen ke serv
 | Enkripsi WASM      | `@mssio/qpdf-wasm`                   | `1.1.0`                        |
 | OCR Lokal          | `ppu-indra-ocr` + `onnxruntime-web`  | `0.3.2` / `1.31.1`             |
 | AI Browser Lokal   | `@huggingface/transformers`          | `4.3.2`                        |
+| QR Code Generator  | `qrcode`                             | `1.5.4`                        |
 | E2E Testing        | `@playwright/test`                   | `1.66.1`                       |
 
 ---
@@ -138,7 +139,7 @@ bun run test:e2e
 │   └── screenshots/                # Tangkapan layar UI terverifikasi
 ├── DESIGN.md                       # Arah visual tenang (Calm Paper & Calm Slate)
 ├── e2e/
-│   └── pdf-editor.spec.ts          # Pengujian E2E Playwright (6 skenario penuh)
+│   └── pdf-editor.spec.ts          # Pengujian E2E Playwright (7 skenario penuh)
 ├── public/
 │   ├── icon.svg                    # Ikon aplikasi
 │   ├── manifest.json               # Manifest PWA
@@ -167,6 +168,6 @@ bun run test:e2e
 - `bun fmt --check`: lolos tanpa perbedaan format.
 - `bun run lint`: lolos tanpa error atau warning.
 - `bun check`: lolos tanpa galat tipe TypeScript.
-- `bun test`: 37 dari 37 unit test lulus (`tests/pdf-math.test.ts`, `tests/schemas.test.ts`, `tests/ai-helpers.test.ts`).
-- `bun run build`: berhasil membangun chunk terpisah untuk `qpdf-wasm`, `ocr-worker`, dan `ai-worker` tanpa dimuat pada route `/`.
-- `bun run test:e2e`: 7 dari 7 skenario Playwright lulus terhadap `vite preview` (Chrome headless), mencakup PII auto-redaction, pencarian dokumen Viewer, opsi OCR Markdown, pembersihan latar tanda tangan, tema Light/Dark, collapse sidebar, viewport `390px`, dan zoom `90%`/`110%`.
+- `bun test`: 41 dari 41 unit test lulus (`tests/pdf-math.test.ts`, `tests/schemas.test.ts`, `tests/ai-helpers.test.ts`, `tests/ocr-table.test.ts`).
+- `bun run build`: berhasil membangun chunk terpisah untuk `qpdf-wasm`, `ocr-worker`, `ai-worker`, dan `qrcode` tanpa dimuat pada route `/`.
+- `bun run test:e2e`: 7 dari 7 skenario Playwright lulus terhadap `vite preview` (Chrome headless), mencakup PII auto-redaction, pencarian dokumen Viewer, opsi OCR Markdown/CSV & pra-pemrosesan scan, pembersihan latar & stempel QR SHA-256 pada Tanda Tangan, preset Watermark/Header-Footer, pencocokan halaman AI di Compare, tema Light/Dark, collapse sidebar, viewport `390px`, dan zoom `90%`/`110%`.

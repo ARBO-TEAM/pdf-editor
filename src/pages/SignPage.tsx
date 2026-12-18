@@ -7,6 +7,7 @@ import {
   Loader2,
   PenTool,
   Plus,
+  QrCode,
   Trash2,
   Type,
   Upload,
@@ -35,13 +36,17 @@ import {
   removePaperBackgroundCanvas,
 } from "../lib/ai-lazy";
 import {
+  computeSha256Hex,
+  generateVerificationQrDataUrl,
+} from "../lib/image-preprocess";
+import {
   deleteSignature,
   listSignatures,
   type SavedSignature,
   saveSignature,
 } from "../lib/storage";
 
-type SignatureTab = "draw" | "upload" | "type";
+type SignatureTab = "draw" | "upload" | "type" | "qr";
 
 const MAX_SAVED_SIGNATURES = 8;
 const ACCEPTED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
@@ -135,6 +140,10 @@ export function SignPage() {
   const [bgProgress, setBgProgress] = useState(0);
   const [bgStatus, setBgStatus] = useState("");
   const [bgError, setBgError] = useState<string | null>(null);
+  const [qrNote, setQrNote] = useState("");
+  const [qrHash, setQrHash] = useState<string | null>(null);
+  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  const [isGeneratingQr, setIsGeneratingQr] = useState(false);
 
   const [savedList, setSavedList] = useState<SavedSignature[]>([]);
   const [includeDateStamp, setIncludeDateStamp] = useState(true);
@@ -159,6 +168,7 @@ export function SignPage() {
   const uploadInputId = useId();
   const widthSliderId = useId();
   const dateToggleId = useId();
+  const qrNoteId = useId();
 
   const refreshSaved = useCallback(async () => {
     try {
@@ -184,6 +194,8 @@ export function SignPage() {
       setCurrentPage(1);
       setDocState({ name, buffer });
       setPlacement(null);
+      setQrHash(null);
+      setQrDataUrl(null);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Gagal memuat PDF.");
     } finally {
@@ -383,8 +395,41 @@ export function SignPage() {
       setActiveDataUrl(renderTypedSignatureDataUrl());
     } else if (activeTab === "upload") {
       setActiveDataUrl(uploadedDataUrl);
+    } else if (activeTab === "qr") {
+      setActiveDataUrl(qrDataUrl);
     }
-  }, [activeTab, renderTypedSignatureDataUrl, uploadedDataUrl]);
+  }, [activeTab, renderTypedSignatureDataUrl, uploadedDataUrl, qrDataUrl]);
+
+  const handleGenerateQr = async () => {
+    if (!docState) {
+      setErrorMsg(
+        "Unggah atau pilih dokumen PDF terlebih dahulu untuk membuat stempel QR SHA-256.",
+      );
+      return;
+    }
+    setIsGeneratingQr(true);
+    setErrorMsg(null);
+    try {
+      const hash = await computeSha256Hex(docState.buffer);
+      const trimmedNote = qrNote.trim();
+      const basePayload = `PDF-STUDIO|sha256:${hash}|file:${docState.name}|date:${formatDateStamp()}`;
+      const payload = trimmedNote
+        ? `${basePayload}|note:${trimmedNote}`
+        : basePayload;
+      const dataUrl = await generateVerificationQrDataUrl(payload);
+      setQrHash(hash);
+      setQrDataUrl(dataUrl);
+      setActiveDataUrl(dataUrl);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : "Gagal membuat stempel QR SHA-256.",
+      );
+    } finally {
+      setIsGeneratingQr(false);
+    }
+  };
 
   const handleSaveToLibrary = async () => {
     if (!activeDataUrl) {
@@ -522,12 +567,13 @@ export function SignPage() {
 
       <div className="grid gap-6 lg:grid-cols-[360px_1fr]">
         <section className="space-y-5 rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
-          <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-slate-950 p-1">
+          <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-950 p-1">
             {(
               [
                 { id: "draw", label: "Coretan", icon: PenTool },
                 { id: "upload", label: "Unggah Gambar", icon: Upload },
                 { id: "type", label: "Ketik", icon: Type },
+                { id: "qr", label: "QR SHA-256", icon: QrCode },
               ] as const
             ).map((tab) => {
               const Icon = tab.icon;
@@ -691,6 +737,63 @@ export function SignPage() {
                     alt="Pratinjau ketik"
                     className="max-h-20 object-contain"
                   />
+                </div>
+              )}
+            </div>
+          )}
+
+          {activeTab === "qr" && (
+            <div className="space-y-3">
+              <div>
+                <label
+                  htmlFor={qrNoteId}
+                  className="mb-1 block text-xs font-medium text-slate-300"
+                >
+                  Catatan verifikasi (opsional)
+                </label>
+                <input
+                  id={qrNoteId}
+                  type="text"
+                  value={qrNote}
+                  onChange={(e) => setQrNote(e.target.value)}
+                  placeholder="Disetujui oleh Bagian Keuangan"
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 focus:border-indigo-500 focus:outline-none"
+                />
+              </div>
+
+              {!docState && (
+                <p className="text-xs text-slate-400">
+                  Muat file PDF terlebih dahulu untuk menghitung hash SHA-256
+                  dokumen.
+                </p>
+              )}
+
+              <button
+                type="button"
+                onClick={handleGenerateQr}
+                disabled={isGeneratingQr}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-500 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-indigo-600 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {isGeneratingQr ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <QrCode className="h-3.5 w-3.5" />
+                )}
+                <span>Buat Stempel QR SHA-256</span>
+              </button>
+
+              {qrDataUrl && qrHash && (
+                <div className="space-y-2">
+                  <div className="flex justify-center rounded-xl border border-slate-800 bg-white p-3">
+                    <img
+                      src={qrDataUrl}
+                      alt="Pratinjau QR SHA-256"
+                      className="h-28 w-28 object-contain"
+                    />
+                  </div>
+                  <p className="text-center font-mono text-[11px] text-slate-400">
+                    SHA-256: {qrHash.slice(0, 16)}...
+                  </p>
                 </div>
               )}
             </div>

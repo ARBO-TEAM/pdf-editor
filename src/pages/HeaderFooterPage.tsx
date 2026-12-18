@@ -50,6 +50,45 @@ const ZONES: ReadonlyArray<{
 
 const TOKENS = ["{page}", "{total}", "{date}", "{filename}"] as const;
 
+const HEADER_FOOTER_PRESETS: ReadonlyArray<{
+  label: string;
+  zones: Record<ZoneKey, string>;
+}> = [
+  {
+    label: "Kop Halaman Standar",
+    zones: {
+      topLeft: "{filename}",
+      topCenter: "",
+      topRight: "{date}",
+      bottomLeft: "",
+      bottomCenter: "Halaman {page} dari {total}",
+      bottomRight: "",
+    },
+  },
+  {
+    label: "Dokumen Rahasia",
+    zones: {
+      topLeft: "RAHASIA",
+      topCenter: "{filename}",
+      topRight: "{date}",
+      bottomLeft: "Hanya untuk keperluan internal",
+      bottomCenter: "",
+      bottomRight: "{page} / {total}",
+    },
+  },
+  {
+    label: "Kosongkan Zona",
+    zones: {
+      topLeft: "",
+      topCenter: "",
+      topRight: "",
+      bottomLeft: "",
+      bottomCenter: "",
+      bottomRight: "",
+    },
+  },
+];
+
 function hexToRgb01(hex: string): { r: number; g: number; b: number } {
   const clean = hex.replace("#", "");
   const r = Number.parseInt(clean.slice(0, 2), 16) || 0;
@@ -74,7 +113,7 @@ export function HeaderFooterPage() {
   const marginId = useId();
   const colorId = useId();
 
-  const { values, fieldErrors, isValid, setField } = useZodForm(
+  const { values, fieldErrors, isValid, setField, setValues } = useZodForm(
     headerFooterSchema,
     {
       topLeft: "",
@@ -136,6 +175,14 @@ export function HeaderFooterPage() {
 
   const insertToken = (token: string) => {
     setField(focusedZone, `${values[focusedZone]}${token}`);
+    setOutputBytes(null);
+  };
+
+  const applyPreset = (zones: Record<ZoneKey, string>) => {
+    setValues((prev) => ({
+      ...prev,
+      ...zones,
+    }));
     setOutputBytes(null);
   };
 
@@ -254,6 +301,24 @@ export function HeaderFooterPage() {
                   className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-mono text-indigo-300 hover:border-indigo-500/60 hover:bg-indigo-500/15"
                 >
                   {token}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-3">
+            <span className="text-xs font-semibold text-slate-300 uppercase">
+              Preset Tata Letak
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {HEADER_FOOTER_PRESETS.map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => applyPreset(preset.zones)}
+                  className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-300 transition-colors hover:border-indigo-500/60 hover:bg-indigo-500/15"
+                >
+                  {preset.label}
                 </button>
               ))}
             </div>

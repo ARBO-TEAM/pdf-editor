@@ -18,6 +18,43 @@ function hexToRgb01(hex: string): { r: number; g: number; b: number } {
   return { r: r / 255, g: g / 255, b: b / 255 };
 }
 
+const WATERMARK_PRESETS: ReadonlyArray<{
+  label: string;
+  text: string;
+  opacity: number;
+  rotation: number;
+  colorHex: string;
+}> = [
+  {
+    label: "RAHASIA",
+    text: "RAHASIA",
+    opacity: 0.25,
+    rotation: 45,
+    colorHex: "#991b1b",
+  },
+  {
+    label: "DRAFT",
+    text: "DRAFT",
+    opacity: 0.22,
+    rotation: 45,
+    colorHex: "#4a525d",
+  },
+  {
+    label: "SALINAN SESUAI ASLI",
+    text: "SALINAN SESUAI ASLI",
+    opacity: 0.2,
+    rotation: 35,
+    colorHex: "#2b5f5e",
+  },
+  {
+    label: "DOKUMEN INTERNAL",
+    text: "DOKUMEN INTERNAL",
+    opacity: 0.22,
+    rotation: 45,
+    colorHex: "#334155",
+  },
+];
+
 export function WatermarkPage() {
   const { activeDoc, setActiveDocument } = useActiveDocument();
   const [docState, setDocState] = useState<{
@@ -35,7 +72,7 @@ export function WatermarkPage() {
   const rotationId = useId();
   const colorId = useId();
 
-  const { values, fieldErrors, isValid, setField } = useZodForm(
+  const { values, fieldErrors, isValid, setField, setValues } = useZodForm(
     watermarkSchema,
     {
       text: "RAHASIA",
@@ -45,6 +82,17 @@ export function WatermarkPage() {
       colorHex: "#64748b",
     },
   );
+
+  const applyPreset = (preset: (typeof WATERMARK_PRESETS)[number]) => {
+    setValues((prev) => ({
+      ...prev,
+      text: preset.text,
+      opacity: preset.opacity,
+      rotation: preset.rotation,
+      colorHex: preset.colorHex,
+    }));
+    setOutputBytes(null);
+  };
 
   const loadDoc = async (name: string, buffer: ArrayBuffer) => {
     setErrorMsg(null);
@@ -147,6 +195,35 @@ export function WatermarkPage() {
 
       <div className="grid gap-6 md:grid-cols-[1.1fr_0.9fr]">
         <section className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
+          <div className="space-y-1.5">
+            <span className="block text-xs font-semibold text-slate-300 uppercase">
+              Preset Cepat
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {WATERMARK_PRESETS.map((preset) => {
+                const isActive =
+                  values.text === preset.text &&
+                  values.opacity === preset.opacity &&
+                  values.rotation === preset.rotation &&
+                  values.colorHex.toLowerCase() === preset.colorHex;
+                return (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => applyPreset(preset)}
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+                      isActive
+                        ? "border-indigo-500 bg-indigo-500 text-white hover:bg-indigo-600"
+                        : "border-slate-700 bg-slate-800 text-slate-300 hover:border-indigo-500/60 hover:bg-indigo-500/15"
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <div className="space-y-1">
             <label
               htmlFor={textId}

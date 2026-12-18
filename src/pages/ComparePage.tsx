@@ -4,6 +4,7 @@ import {
   Columns2,
   Diff,
   Loader2,
+  Search,
   Trash2,
   ZoomIn,
   ZoomOut,
@@ -11,7 +12,12 @@ import {
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PdfDropzone } from "../components/PdfDropzone";
-import { loadPdfDocument, renderPageToCanvas } from "../lib/pdf-worker";
+import { semanticSearchPages } from "../lib/ai-lazy";
+import {
+  extractPageText,
+  loadPdfDocument,
+  renderPageToCanvas,
+} from "../lib/pdf-worker";
 
 type CompareMode = "side-by-side" | "pixel-diff";
 
@@ -30,10 +36,15 @@ export function ComparePage() {
   const [slotA, setSlotA] = useState<CompareSlot | null>(null);
   const [slotB, setSlotB] = useState<CompareSlot | null>(null);
   const [mode, setMode] = useState<CompareMode>("side-by-side");
-  const [currentPage, setCurrentPage] = useState(1);
+  const [pageA, setPageA] = useState(1);
+  const [pageB, setPageB] = useState(1);
   const [zoom, setZoom] = useState(1);
   const [isLoading, setIsLoading] = useState(false);
   const [isRendering, setIsRendering] = useState(false);
+  const [isAligning, setIsAligning] = useState(false);
+  const [alignStatus, setAlignStatus] = useState("");
+  const [matchBadge, setMatchBadge] = useState<string | null>(null);
+  const [matchMessage, setMatchMessage] = useState<string | null>(null);
   const [diffRatio, setDiffRatio] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -46,6 +57,7 @@ export function ComparePage() {
   const proxyARef = useRef<PDFDocumentProxy | null>(null);
   const proxyBRef = useRef<PDFDocumentProxy | null>(null);
   const renderTicketRef = useRef(0);
+  const alignTicketRef = useRef(0);
 
   useEffect(() => {
     return () => {
@@ -76,7 +88,11 @@ export function ComparePage() {
         proxyBRef.current = proxy;
         setSlotB({ name, proxy, numPages: proxy.numPages });
       }
-      setCurrentPage(1);
+      alignTicketRef.current += 1;
+      setPageA(1);
+      setPageB(1);
+      setMatchBadge(null);
+      setMatchMessage(null);
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : `Gagal memuat dokumen ${side}.`,
@@ -100,6 +116,11 @@ export function ComparePage() {
       }
       setSlotB(null);
     }
+    alignTicketRef.current += 1;
+    setPageA(1);
+    setPageB(1);
+    setMatchBadge(null);
+    setMatchMessage(null);
     setDiffRatio(null);
   };
 
@@ -117,18 +138,18 @@ export function ComparePage() {
     const run = async () => {
       if (mode === "side-by-side") {
         setDiffRatio(null);
-        if (canvasARef.current && currentPage <= slotA.numPages) {
+        if (canvasARef.current && pageA <= slotA.numPages) {
           await renderPageToCanvas(
             slotA.proxy,
-            currentPage,
+            pageA,
             canvasARef.current,
             zoom,
           );
         }
-        if (canvasBRef.current && currentPage <= slotB.numPages) {
+        if (canvasBRef.current && pageB <= slotB.numPages) {
           await renderPageToCanvas(
             slotB.proxy,
-            currentPage,
+            pageB,
             canvasBRef.current,
             zoom,
           );
@@ -139,15 +160,15 @@ export function ComparePage() {
       const offA = document.createElement("canvas");
       const offB = document.createElement("canvas");
 
-      if (currentPage <= slotA.numPages) {
-        await renderPageToCanvas(slotA.proxy, currentPage, offA, zoom);
+      if (pageA <= slotA.numPages) {
+        await renderPageToCanvas(slotA.proxy, pageA, offA, zoom);
       } else {
         offA.width = 1;
         offA.height = 1;
       }
 
-      if (currentPage <= slotB.numPages) {
-        await renderPageToCanvas(slotB.proxy, currentPage, offB, zoom);
+      if (pageB <= slotB.numPages) {
+        await renderPageToCanvas(slotB.proxy, pageB, offB, zoom);
       } else {
         offB.width = 1;
         offB.height = 1;
@@ -234,7 +255,83 @@ export function ComparePage() {
           setIsRendering(false);
         }
       });
-  }, [slotA, slotB, mode, currentPage, zoom]);
+  }, [slotA, slotB, mode, pageA, pageB, zoom]);
+
+  const goToSyncedPage = (nextPage: number) => {
+    if (!slotA || !slotB) return;
+    const clamped = Math.max(1, Math.min(maxPages, nextPage));
+    setPageA(clamped);
+    setPageB(Math.min(slotB.numPages, clamped));
+    setMatchBadge(null);
+    setMatchMessage(null);
+  };
+
+  const handleAlignWithAi = async () => {
+    if (!slotA || !slotB || isAligning || pageA > slotA.numPages) {
+      return;
+    }
+
+    const ticket = ++alignTicketRef.current;
+    setIsAligning(true);
+    setMatchBadge(null);
+    setMatchMessage(null);
+    setAlignStatus("Mengekstrak teks halaman...");
+
+    try {
+      const textA = await extractPageText(slotA.proxy, pageA);
+      if (ticket !== alignTicketRef.current) return;
+
+      if (!textA.trim()) {
+        setMatchMessage(
+          `Halaman ${pageA} Dokumen A tidak memiliki teks yang dapat diekstrak.`,
+        );
+        return;
+      }
+
+      const pagesB: Array<{ page: number; text: string }> = [];
+      for (let p = 1; p <= slotB.numPages; p++) {
+        const text = await extractPageText(slotB.proxy, p);
+        if (ticket !== alignTicketRef.current) return;
+        pagesB.push({ page: p, text });
+      }
+
+      const ranked = await semanticSearchPages(textA, pagesB, (_p, status) => {
+        if (ticket !== alignTicketRef.current) return;
+        setAlignStatus(
+          status === "running"
+            ? "Mencocokkan halaman (AI)..."
+            : "Memuat model semantik AI...",
+        );
+      });
+      if (ticket !== alignTicketRef.current) return;
+
+      const bestMatch = ranked[0];
+      if (!bestMatch) {
+        setMatchMessage(
+          "Tidak ditemukan teks yang cocok pada Dokumen B untuk dicocokkan.",
+        );
+        return;
+      }
+
+      setPageB(bestMatch.page);
+      setMatchBadge(
+        `Cocok dengan Hal. ${bestMatch.page} (${Math.round(bestMatch.score * 100)}%)`,
+      );
+    } catch (err) {
+      if (ticket === alignTicketRef.current) {
+        setMatchMessage(
+          err instanceof Error
+            ? err.message
+            : "Gagal mencocokkan halaman dengan AI.",
+        );
+      }
+    } finally {
+      if (ticket === alignTicketRef.current) {
+        setIsAligning(false);
+        setAlignStatus("");
+      }
+    }
+  };
 
   const handleSyncScroll = useCallback((source: "A" | "B") => {
     if (syncingScrollRef.current) {
@@ -404,26 +501,50 @@ export function ComparePage() {
                 </span>
               )}
 
+              {matchBadge && (
+                <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300">
+                  {matchBadge}
+                </span>
+              )}
+
+              <button
+                type="button"
+                onClick={() => void handleAlignWithAi()}
+                disabled={isAligning || pageA > slotA.numPages}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-indigo-600 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {isAligning ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Search className="h-3.5 w-3.5" />
+                )}
+                <span>
+                  {isAligning
+                    ? alignStatus || "Mencocokkan..."
+                    : "Cocokkan Halaman Terdekat (AI)"}
+                </span>
+              </button>
+
               <div className="flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-950 p-1">
                 <button
                   type="button"
                   aria-label="Halaman sebelumnya"
-                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                  disabled={currentPage <= 1}
+                  onClick={() => goToSyncedPage(pageA - 1)}
+                  disabled={pageA <= 1}
                   className="rounded-lg p-1.5 text-slate-300 hover:bg-slate-800 disabled:opacity-40"
                 >
                   <ChevronLeft className="h-4 w-4" />
                 </button>
                 <span className="px-2 text-xs text-slate-300">
-                  Hal {currentPage} / {maxPages}
+                  {pageA === pageB
+                    ? `Hal ${pageA} / ${maxPages}`
+                    : `Hal A:${pageA} | B:${pageB}`}
                 </span>
                 <button
                   type="button"
                   aria-label="Halaman berikutnya"
-                  onClick={() =>
-                    setCurrentPage((p) => Math.min(maxPages, p + 1))
-                  }
-                  disabled={currentPage >= maxPages}
+                  onClick={() => goToSyncedPage(pageA + 1)}
+                  disabled={pageA >= maxPages}
                   className="rounded-lg p-1.5 text-slate-300 hover:bg-slate-800 disabled:opacity-40"
                 >
                   <ChevronRight className="h-4 w-4" />
@@ -456,6 +577,15 @@ export function ComparePage() {
             </div>
           </div>
 
+          {matchMessage && (
+            <p
+              role="status"
+              className="rounded-xl border border-slate-700 bg-slate-900/70 px-4 py-2.5 text-xs text-slate-300"
+            >
+              {matchMessage}
+            </p>
+          )}
+
           {isRendering && (
             <div className="flex items-center gap-2 text-xs text-indigo-300">
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -468,8 +598,8 @@ export function ComparePage() {
               <div className="space-y-2">
                 <p className="text-xs font-medium text-slate-400">
                   A: {slotA.name} (
-                  {currentPage <= slotA.numPages
-                    ? `Hal ${currentPage}`
+                  {pageA <= slotA.numPages
+                    ? `Hal ${pageA}`
                     : "Tidak ada halaman"}
                   )
                 </p>
@@ -478,7 +608,7 @@ export function ComparePage() {
                   onScroll={() => handleSyncScroll("A")}
                   className="max-h-[65vh] overflow-auto rounded-2xl border border-slate-800 bg-slate-950 p-4"
                 >
-                  {currentPage <= slotA.numPages ? (
+                  {pageA <= slotA.numPages ? (
                     <canvas
                       ref={canvasARef}
                       className="mx-auto rounded bg-white shadow-lg"
@@ -494,8 +624,8 @@ export function ComparePage() {
               <div className="space-y-2">
                 <p className="text-xs font-medium text-slate-400">
                   B: {slotB.name} (
-                  {currentPage <= slotB.numPages
-                    ? `Hal ${currentPage}`
+                  {pageB <= slotB.numPages
+                    ? `Hal ${pageB}`
                     : "Tidak ada halaman"}
                   )
                 </p>
@@ -504,7 +634,7 @@ export function ComparePage() {
                   onScroll={() => handleSyncScroll("B")}
                   className="max-h-[65vh] overflow-auto rounded-2xl border border-slate-800 bg-slate-950 p-4"
                 >
-                  {currentPage <= slotB.numPages ? (
+                  {pageB <= slotB.numPages ? (
                     <canvas
                       ref={canvasBRef}
                       className="mx-auto rounded bg-white shadow-lg"

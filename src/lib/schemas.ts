@@ -139,7 +139,8 @@ export const cropSchema = z.object({
 
 export const ocrSchema = z.object({
   languages: z.array(z.enum(["eng", "ind"])).min(1),
-  outputMode: z.enum(["txt", "md", "pdf"]),
+  outputMode: z.enum(["txt", "md", "csv", "pdf"]),
+  preprocess: z.enum(["none", "contrast", "bw"]).default("none"),
 });
 
 export const compressSchema = z.object({

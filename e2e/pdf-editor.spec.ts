@@ -754,14 +754,28 @@ test.describe("PDF Studio E2E", () => {
 
     await page.goto("/ocr");
     await uploadPdf(page.locator('input[type="file"]'), piiPdf, "ocr-md.pdf");
+    await page.getByRole("button", { name: "Tingkatkan Kontras" }).click();
     await expect(
       page.getByRole("button", { name: /Markdown Terstruktur \(\.md\)/ }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /Tabel ke Spreadsheet \(\.csv\)/ }),
     ).toBeVisible();
     await page
       .getByRole("button", { name: /Markdown Terstruktur \(\.md\)/ })
       .click();
 
     await page.goto("/sign");
+    await uploadPdf(
+      page.locator('input[type="file"][accept*=".pdf"]'),
+      piiPdf,
+      "qr-doc.pdf",
+    );
+    await page.getByRole("button", { name: "QR SHA-256" }).click();
+    await page.getByLabel("Catatan verifikasi (opsional)").fill("Sah 2026");
+    await page.getByRole("button", { name: "Buat Stempel QR SHA-256" }).click();
+    await expect(page.getByText(/SHA-256:/i)).toBeVisible();
+
     await page.getByRole("button", { name: "Unggah Gambar" }).click();
     const pngBase64 =
       "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAADklEQVR4nGP4z8DwH4kBAL7fB/2pY2uLAAAAAElFTkSuQmCC";
@@ -777,6 +791,33 @@ test.describe("PDF Studio E2E", () => {
     await cleanBtn.click();
     await expect(
       page.getByRole("button", { name: "Hapus Latar AI (MODNet)" }),
+    ).toBeVisible();
+
+    await page.goto("/watermark");
+    await page.getByRole("button", { name: "SALINAN SESUAI ASLI" }).click();
+    await expect(page.getByLabel("Teks Watermark")).toHaveValue(
+      "SALINAN SESUAI ASLI",
+    );
+
+    await page.goto("/header-footer");
+    await page.getByRole("button", { name: "Dokumen Rahasia" }).click();
+    await expect(page.getByLabel("Atas Kiri")).toHaveValue("RAHASIA");
+
+    await page.goto("/compare");
+    await uploadPdf(
+      page.locator('input[type="file"]').first(),
+      piiPdf,
+      "align-a.pdf",
+    );
+    await expect(page.getByText("align-a.pdf", { exact: true })).toBeVisible();
+    await uploadPdf(
+      page.locator('input[type="file"]').first(),
+      piiPdf,
+      "align-b.pdf",
+    );
+    await expect(page.getByText("align-b.pdf", { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Cocokkan Halaman Terdekat (AI)" }),
     ).toBeVisible();
   });
 });

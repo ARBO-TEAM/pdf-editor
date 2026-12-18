@@ -5,13 +5,19 @@ import { OutputRelayBar } from "../components/OutputRelayBar";
 import { PdfDropzone } from "../components/PdfDropzone";
 import type { ActiveDocument } from "../context/ActiveDocumentContext";
 import { useZodForm } from "../hooks/useZodForm";
+import {
+  preprocessScanPng,
+  type ScanPreprocessMode,
+} from "../lib/image-preprocess";
 import { runOcrOnImages } from "../lib/ocr-lazy";
+import { extractTablesToCsv } from "../lib/ocr-table";
 import { loadPdfDocument, renderPageToPngBytes } from "../lib/pdf-worker";
 import { ocrSchema } from "../lib/schemas";
 
 interface OcrFormValues extends Record<string, unknown> {
   languages: Array<"eng" | "ind">;
-  outputMode: "txt" | "md" | "pdf";
+  outputMode: "txt" | "md" | "csv" | "pdf";
+  preprocess: ScanPreprocessMode;
 }
 
 function sanitizeForWinAnsi(input: string): string {
@@ -51,15 +57,19 @@ export function OcrPage() {
   const [recognizedMarkdown, setRecognizedMarkdown] = useState<string | null>(
     null,
   );
+  const [recognizedCsv, setRecognizedCsv] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [outputBytes, setOutputBytes] = useState<Uint8Array | null>(null);
-  const [outputExt, setOutputExt] = useState<"txt" | "md" | "pdf">("pdf");
+  const [outputExt, setOutputExt] = useState<"txt" | "md" | "csv" | "pdf">(
+    "pdf",
+  );
 
   const { values, fieldErrors, isValid, setField } = useZodForm<OcrFormValues>(
     ocrSchema,
     {
       languages: ["ind", "eng"],
       outputMode: "pdf",
+      preprocess: "none",
     },
   );
 
@@ -71,6 +81,7 @@ export function OcrPage() {
     setOutputBytes(null);
     setRecognizedText(null);
     setRecognizedMarkdown(null);
+    setRecognizedCsv(null);
     setErrorMsg(null);
   };
 
@@ -79,6 +90,7 @@ export function OcrPage() {
     setOutputBytes(null);
     setRecognizedText(null);
     setRecognizedMarkdown(null);
+    setRecognizedCsv(null);
     setErrorMsg(null);
   };
 
@@ -100,6 +112,7 @@ export function OcrPage() {
     setOutputBytes(null);
     setRecognizedText(null);
     setRecognizedMarkdown(null);
+    setRecognizedCsv(null);
 
     try {
       const pdfProxy = await loadPdfDocument(sourceDoc.buffer);
@@ -109,7 +122,8 @@ export function OcrPage() {
         for (let pageNum = 1; pageNum <= pdfProxy.numPages; pageNum++) {
           setStageLabel(formatStageLabel("rendering", pageNum));
           setProgress(Math.round((pageNum / pdfProxy.numPages) * 20));
-          const bytes = await renderPageToPngBytes(pdfProxy, pageNum, 1.5);
+          const rawBytes = await renderPageToPngBytes(pdfProxy, pageNum, 1.5);
+          const bytes = await preprocessScanPng(rawBytes, values.preprocess);
           renderedImages.push({ page: pageNum, bytes });
         }
       } finally {
@@ -136,6 +150,18 @@ export function OcrPage() {
         const encoded = new TextEncoder().encode(ocrResult.fullMarkdown);
         setOutputExt("md");
         setOutputBytes(encoded);
+      } else if (values.outputMode === "csv") {
+        const csv = extractTablesToCsv(ocrResult.fullMarkdown);
+        if (!csv.trim()) {
+          setErrorMsg(
+            "Tidak ada tabel yang terdeteksi pada dokumen ini. Coba mode Markdown atau Teks.",
+          );
+        } else {
+          setRecognizedCsv(csv);
+          const encoded = new TextEncoder().encode(csv);
+          setOutputExt("csv");
+          setOutputBytes(encoded);
+        }
       } else {
         setStageLabel("Menyisipkan lapisan teks tersembunyi ke PDF...");
         const pdfDoc = await PDFDocument.load(sourceDoc.buffer.slice(0));
@@ -222,6 +248,7 @@ export function OcrPage() {
                 setOutputBytes(null);
                 setRecognizedText(null);
                 setRecognizedMarkdown(null);
+                setRecognizedCsv(null);
                 setErrorMsg(null);
               }}
               className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
@@ -265,9 +292,37 @@ export function OcrPage() {
 
             <div>
               <p className="mb-2 text-xs font-medium text-slate-300">
+                Pra-pemrosesan Scan
+              </p>
+              <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-slate-950 p-1">
+                {(
+                  [
+                    { mode: "none", label: "Asli" },
+                    { mode: "contrast", label: "Tingkatkan Kontras" },
+                    { mode: "bw", label: "Hitam-Putih Tegas" },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.mode}
+                    type="button"
+                    onClick={() => setField("preprocess", opt.mode)}
+                    className={`rounded-lg px-3 py-2 text-xs font-medium transition-colors ${
+                      values.preprocess === opt.mode
+                        ? "bg-indigo-500 text-white"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <p className="mb-2 text-xs font-medium text-slate-300">
                 Format Output
               </p>
-              <div className="grid gap-2.5 sm:grid-cols-3">
+              <div className="grid gap-2.5 sm:grid-cols-2">
                 {(
                   [
                     {
@@ -284,6 +339,11 @@ export function OcrPage() {
                       mode: "md",
                       title: "Markdown Terstruktur (.md)",
                       desc: "Mengekspor heading, daftar, dan tabel terdeteksi oleh Indra OCR sebagai file Markdown.",
+                    },
+                    {
+                      mode: "csv",
+                      title: "Tabel ke Spreadsheet (.csv)",
+                      desc: "Mengekstrak tabel terdeteksi ke format CSV siap buka di Excel atau Sheets.",
                     },
                   ] as const
                 ).map((opt) => (
@@ -355,14 +415,22 @@ export function OcrPage() {
 
           {(() => {
             const previewContent =
-              values.outputMode === "md" ? recognizedMarkdown : recognizedText;
+              values.outputMode === "csv"
+                ? recognizedCsv
+                : values.outputMode === "md"
+                  ? recognizedMarkdown
+                  : recognizedText;
             if (previewContent === null) return null;
+            const previewTitle =
+              values.outputMode === "csv"
+                ? "Pratinjau CSV Tabel Hasil OCR"
+                : values.outputMode === "md"
+                  ? "Pratinjau Markdown Hasil OCR"
+                  : "Pratinjau Teks Hasil OCR";
             return (
               <div className="space-y-2 rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
                 <p className="text-xs font-semibold text-slate-300">
-                  {values.outputMode === "md"
-                    ? "Pratinjau Markdown Hasil OCR"
-                    : "Pratinjau Teks Hasil OCR"}
+                  {previewTitle}
                 </p>
                 <textarea
                   readOnly
@@ -381,7 +449,11 @@ export function OcrPage() {
               defaultSuffix="ocr"
               ext={outputExt}
               mimeType={
-                outputExt === "md" ? "text/markdown;charset=utf-8" : undefined
+                outputExt === "md"
+                  ? "text/markdown;charset=utf-8"
+                  : outputExt === "csv"
+                    ? "text/csv;charset=utf-8"
+                    : undefined
               }
               currentTool="/ocr"
             />
