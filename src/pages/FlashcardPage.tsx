@@ -392,6 +392,7 @@ export function FlashcardPage() {
         allowActiveDoc={true}
         label="Unggah PDF materi kuliah atau jurnal untuk ekstrak kartu otomatis"
         hint="Pola Istilah: Definisi, kalimat adalah/merupakan, dan Q:/A: akan dipindai 100% lokal."
+        sampleId="flashcard-article"
         onFilesSelected={async (files) => {
           const file = files[0];
           if (file) {

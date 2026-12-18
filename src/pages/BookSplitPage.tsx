@@ -276,6 +276,7 @@ export function BookSplitPage() {
       {!doc ? (
         <PdfDropzone
           allowActiveDoc={true}
+          sampleId="book-spread"
           onFilesSelected={async (files) => {
             const file = files[0];
             if (file) {

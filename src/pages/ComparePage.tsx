@@ -8,6 +8,7 @@ import {
   Loader2,
   RotateCcw,
   Search,
+  Sparkles,
   Trash2,
   ZoomIn,
   ZoomOut,
@@ -24,6 +25,7 @@ import {
   loadPdfDocument,
   renderPageToCanvas,
 } from "../lib/pdf-worker";
+import { generateSampleComparePair } from "../lib/sample-pdfs";
 
 type CompareMode = "side-by-side" | "pixel-diff" | "overlay-rb";
 
@@ -250,6 +252,7 @@ export function ComparePage() {
   const [offsetX, setOffsetX] = useState(0);
   const [offsetY, setOffsetY] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
+  const [isLoadingSample, setIsLoadingSample] = useState(false);
   const [isRendering, setIsRendering] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [isAligning, setIsAligning] = useState(false);
@@ -300,7 +303,7 @@ export function ComparePage() {
     side: "A" | "B",
     name: string,
     buffer: ArrayBuffer,
-  ) => {
+  ): Promise<boolean> => {
     setIsLoading(true);
     setErrorMsg(null);
     try {
@@ -328,13 +331,44 @@ export function ComparePage() {
       setMatchBadge(null);
       setMatchMessage(null);
       setOverlayPdfBytes(null);
+      return true;
     } catch (err) {
       const message =
         err instanceof Error ? err.message : `Gagal memuat dokumen ${side}.`;
       setErrorMsg(message);
       toast.error(message);
+      return false;
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const handleLoadSamplePair = async () => {
+    if (isLoadingSample || isLoading) {
+      return;
+    }
+    setIsLoadingSample(true);
+    setErrorMsg(null);
+    try {
+      const [revA, revB] = await generateSampleComparePair();
+      const [bufA, bufB] = await Promise.all([
+        revA.arrayBuffer(),
+        revB.arrayBuffer(),
+      ]);
+      const okA = await loadSlot("A", revA.name, bufA);
+      const okB = await loadSlot("B", revB.name, bufB);
+      if (okA && okB) {
+        toast.success("Contoh Rev A & Rev B berhasil dimuat.");
+      }
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Gagal membuat contoh Rev A & Rev B.";
+      setErrorMsg(message);
+      toast.error(message);
+    } finally {
+      setIsLoadingSample(false);
     }
   };
 
@@ -748,6 +782,27 @@ export function ComparePage() {
           Muat dua dokumen PDF untuk membandingkan berdampingan, mendeteksi
           selisih piksel, atau overlay revisi gambar teknik Merah/Biru.
         </p>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--c-border-strong)] bg-[var(--c-surface-alt)] px-4 py-3">
+        <p className="min-w-0 flex-1 text-xs leading-relaxed text-[var(--c-ink-muted)]">
+          Cocok untuk membandingkan dua revisi gambar kerja atau dokumen PDF
+          (Rev A vs Rev B) secara berdampingan, selisih piksel, atau overlay
+          Merah/Biru.
+        </p>
+        <button
+          type="button"
+          onClick={() => void handleLoadSamplePair()}
+          disabled={isLoadingSample || isLoading}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--c-accent)]/40 bg-[var(--c-accent-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--c-accent-ink)] transition-colors hover:border-[var(--c-accent)] disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {isLoadingSample ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Sparkles className="h-3.5 w-3.5" />
+          )}
+          <span>Muat Contoh Rev A &amp; Rev B</span>
+        </button>
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">

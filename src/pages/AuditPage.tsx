@@ -19,6 +19,7 @@ import {
   type TenderAuditFileInput,
 } from "../lib/indonesian-standards";
 import { extractPageText, loadPdfDocument } from "../lib/pdf-worker";
+import { generateSampleAuditSet } from "../lib/sample-pdfs";
 import { auditConfigSchema } from "../lib/schemas";
 
 interface AuditItem {
@@ -190,6 +191,9 @@ export function AuditPage() {
         multiple
         allowActiveDoc={false}
         onFilesSelected={handleFilesSelected}
+        onLoadCustomSample={generateSampleAuditSet}
+        sampleLabel="Muat Contoh 3 File LPSE"
+        sampleGuide="Unggah beberapa dokumen lelang PDF sekaligus untuk menguji kesiapan unggah LPSE."
       />
 
       <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-800 bg-slate-900/60 p-4">

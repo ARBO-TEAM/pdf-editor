@@ -1410,6 +1410,7 @@ export function TakeoffPage() {
         onFilesSelected={handleFilesSelected}
         onUseActiveDoc={handleUseActiveDoc}
         label="Unggah gambar kerja / denah PDF untuk mulai takeoff"
+        sampleId="takeoff-denah"
       />
 
       {errorMsg && (

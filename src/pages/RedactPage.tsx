@@ -526,6 +526,7 @@ export function RedactPage() {
           onFilesSelected={handleFilesSelected}
           onUseActiveDoc={handleUseActiveDoc}
           label="Pilih atau seret file PDF untuk disensor"
+          sampleId="redact-letter"
         />
       ) : (
         <div className="space-y-6">

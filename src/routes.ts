@@ -264,6 +264,112 @@ export const APP_ROUTES: AppRoute[] = [
     ],
   },
   {
+    path: "/revisi-dosen",
+    label: "Revisi Dosen",
+    group: "AKADEMIK",
+    description:
+      "Ekstrak komentar dan sorotan dosen dari PDF bimbingan menjadi checklist revisi dan CSV",
+    keywords: [
+      "revisi",
+      "dosen",
+      "komentar",
+      "anotasi",
+      "bimbingan",
+      "skripsi",
+      "catatan",
+    ],
+  },
+  {
+    path: "/invert-pdf",
+    label: "Mode Baca & Slide",
+    group: "AKADEMIK",
+    description:
+      "Ubah PDF ke mode baca malam atau balik slide gelap menjadi terang hemat tinta cetak",
+    keywords: [
+      "invert",
+      "dark mode",
+      "mode malam",
+      "sepia",
+      "slide gelap",
+      "hemat tinta",
+    ],
+  },
+  {
+    path: "/jurnal-mobile",
+    label: "Jurnal ke HP",
+    group: "AKADEMIK",
+    description:
+      "Potong jurnal ilmiah dua kolom menjadi satu kolom vertikal agar nyaman dibaca di ponsel",
+    keywords: ["jurnal", "kolom", "mobile", "hp", "ieee", "springer", "sinta"],
+  },
+  {
+    path: "/sitasi",
+    label: "Sitasi & DOI",
+    group: "AKADEMIK",
+    description:
+      "Ekstrak DOI, ISBN, dan daftar pustaka ke format APA 7, IEEE, BibTeX, dan RIS Zotero",
+    keywords: [
+      "sitasi",
+      "doi",
+      "isbn",
+      "bibtex",
+      "ris",
+      "zotero",
+      "mendeley",
+      "daftar pustaka",
+    ],
+  },
+  {
+    path: "/cheat-sheet",
+    label: "Ringkasan Ujian",
+    group: "AKADEMIK",
+    description:
+      "Susun rumus dan poin penting menjadi lembar ringkasan padat 2 atau 3 kolom siap cetak",
+    keywords: [
+      "ringkasan",
+      "cheat sheet",
+      "rumus",
+      "uts",
+      "uas",
+      "ujian",
+      "belajar",
+    ],
+  },
+  {
+    path: "/lembar-ujian",
+    label: "Pembuat Ujian",
+    group: "AKADEMIK",
+    description:
+      "Buat naskah soal ujian Paket A dan B teracak lengkap dengan LJK dan kunci jawaban",
+    keywords: [
+      "ujian",
+      "soal",
+      "kuis",
+      "ljk",
+      "kunci jawaban",
+      "dosen",
+      "guru",
+      "paket",
+    ],
+  },
+  {
+    path: "/ekstrak-jurnal",
+    label: "Ekstrak Jurnal",
+    group: "AKADEMIK",
+    description:
+      "Ekstrak bagian Abstrak, Metode, Hasil, dan tabel angka jurnal PDF ke Markdown dan CSV",
+    keywords: [
+      "ekstrak",
+      "jurnal",
+      "markdown",
+      "notion",
+      "obsidian",
+      "tabel",
+      "csv",
+      "excel",
+    ],
+  },
+  {
     path: "/merge",
     label: "Gabung",
     group: "ATUR HALAMAN",

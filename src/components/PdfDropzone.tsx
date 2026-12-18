@@ -1,4 +1,12 @@
-import { AlertCircle, FileCheck2, UploadCloud, X } from "lucide-react";
+import {
+  AlertCircle,
+  Download,
+  FileCheck2,
+  Loader2,
+  Sparkles,
+  UploadCloud,
+  X,
+} from "lucide-react";
 import {
   type ChangeEvent,
   type DragEvent,
@@ -11,6 +19,12 @@ import {
   type ActiveDocument,
   useActiveDocument,
 } from "../context/ActiveDocumentContext";
+import {
+  generateSamplePdfBytes,
+  generateSamplePdfFile,
+  SAMPLE_PDF_CATALOG,
+  type SamplePdfId,
+} from "../lib/sample-pdfs";
 import { pdfFileSchema } from "../lib/schemas";
 import { useConfirm } from "./ConfirmDialog";
 
@@ -21,6 +35,10 @@ export interface PdfDropzoneProps {
   onUseActiveDoc?: (doc: ActiveDocument) => void;
   label?: string;
   hint?: string;
+  sampleId?: SamplePdfId;
+  sampleGuide?: string;
+  sampleLabel?: string;
+  onLoadCustomSample?: () => Promise<File[]>;
 }
 
 export function PdfDropzone({
@@ -30,6 +48,10 @@ export function PdfDropzone({
   onUseActiveDoc,
   label,
   hint,
+  sampleId,
+  sampleGuide,
+  sampleLabel,
+  onLoadCustomSample,
 }: PdfDropzoneProps) {
   const { activeDoc, clearActiveDocument } = useActiveDocument();
   const { confirm } = useConfirm();
@@ -37,6 +59,12 @@ export function PdfDropzone({
   const inputId = useId();
   const [isDragging, setIsDragging] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [isLoadingSample, setIsLoadingSample] = useState(false);
+  const [isDownloadingSample, setIsDownloadingSample] = useState(false);
+
+  const sampleMeta = sampleId ? SAMPLE_PDF_CATALOG[sampleId] : undefined;
+  const resolvedGuide = sampleGuide ?? sampleMeta?.guide;
+  const hasSampleAction = Boolean(sampleId || onLoadCustomSample);
 
   const processFiles = (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) {
@@ -122,6 +150,65 @@ export function PdfDropzone({
     toast.success("Dokumen aktif dihapus.");
   };
 
+  const handleLoadSample = async () => {
+    if (!hasSampleAction || isLoadingSample) {
+      return;
+    }
+    setIsLoadingSample(true);
+    setErrorMsg(null);
+    try {
+      const files = onLoadCustomSample
+        ? await onLoadCustomSample()
+        : sampleId
+          ? [await generateSamplePdfFile(sampleId)]
+          : [];
+      if (files.length === 0) {
+        return;
+      }
+      onFilesSelected(files);
+      toast.success(
+        files.length === 1 && files[0]
+          ? `Contoh PDF "${files[0].name}" berhasil dimuat.`
+          : `${files.length} file contoh PDF berhasil dimuat.`,
+      );
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : "Gagal membuat file contoh PDF.";
+      setErrorMsg(message);
+      toast.error(message);
+    } finally {
+      setIsLoadingSample(false);
+    }
+  };
+
+  const handleDownloadSample = async () => {
+    if (!sampleId || !sampleMeta || isDownloadingSample) {
+      return;
+    }
+    setIsDownloadingSample(true);
+    try {
+      const bytes = await generateSamplePdfBytes(sampleId);
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      const blob = new Blob([copy.buffer], { type: "application/pdf" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = sampleMeta.filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+      toast.success(`Contoh "${sampleMeta.filename}" berhasil diunduh.`);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : "Gagal mengunduh contoh PDF.";
+      toast.error(message);
+    } finally {
+      setIsDownloadingSample(false);
+    }
+  };
+
   return (
     <div className="space-y-3">
       {allowActiveDoc && activeDoc && (
@@ -205,6 +292,48 @@ export function PdfDropzone({
           </button>
         </div>
       </div>
+
+      {hasSampleAction && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--c-border-strong)] bg-[var(--c-surface-alt)] px-4 py-3">
+          <div className="min-w-0 flex-1">
+            {resolvedGuide && (
+              <p className="text-xs leading-relaxed text-[var(--c-ink-muted)]">
+                {resolvedGuide}
+              </p>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleLoadSample()}
+              disabled={isLoadingSample}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--c-accent)]/40 bg-[var(--c-accent-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--c-accent-ink)] transition-colors hover:border-[var(--c-accent)] disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {isLoadingSample ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" />
+              )}
+              <span>{sampleLabel ?? "Muat Contoh PDF"}</span>
+            </button>
+            {sampleId && (
+              <button
+                type="button"
+                onClick={() => void handleDownloadSample()}
+                disabled={isDownloadingSample}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--c-border-strong)] bg-[var(--c-surface)] px-3 py-1.5 text-xs font-medium text-[var(--c-ink)] transition-colors hover:border-[var(--c-accent)] disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {isDownloadingSample ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Download className="h-3.5 w-3.5" />
+                )}
+                <span>Unduh Contoh</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {errorMsg && (
         <div

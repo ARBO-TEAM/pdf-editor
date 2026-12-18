@@ -41,7 +41,7 @@ const GROUP_META: Record<
   AKADEMIK: {
     title: "Pelajar & Mahasiswa",
     subtitle:
-      "Format skripsi, slide catatan, pisah buku scan, dan flashcard belajar",
+      "Skripsi, slide catatan, pisah buku scan, flashcard, revisi dosen, mode baca, jurnal HP, sitasi DOI, ringkasan & pembuat ujian, serta ekstrak jurnal",
     icon: GraduationCap,
   },
   "ATUR HALAMAN": {

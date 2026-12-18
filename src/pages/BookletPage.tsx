@@ -149,6 +149,7 @@ export function BookletPage() {
       {!doc ? (
         <PdfDropzone
           allowActiveDoc={true}
+          sampleId="booklet-brochure"
           onFilesSelected={async (files) => {
             const file = files[0];
             if (file) {

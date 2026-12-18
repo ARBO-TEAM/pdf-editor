@@ -218,6 +218,7 @@ export function SkripsiPage() {
           onFilesSelected={handleFilesSelected}
           onUseActiveDoc={handleUseActiveDoc}
           label="Unggah naskah PDF skripsi atau makalah"
+          sampleId="skripsi-draft"
         />
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800/80 bg-slate-900/80 px-4 py-3">

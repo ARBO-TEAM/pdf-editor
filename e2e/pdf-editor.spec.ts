@@ -40,6 +40,13 @@ const EXPECTED_TOOL_LABELS = [
   "Slide ke Catatan",
   "Pisah Buku Scan",
   "Flashcard Belajar",
+  "Revisi Dosen",
+  "Mode Baca & Slide",
+  "Jurnal ke HP",
+  "Sitasi & DOI",
+  "Ringkasan Ujian",
+  "Pembuat Ujian",
+  "Ekstrak Jurnal",
   "Gabung",
   "Pisah",
   "Kelola",
@@ -2136,6 +2143,184 @@ test.describe("PDF Studio E2E", () => {
     const { bytes: flashcardBytes } = await downloadFromRelayBar(page);
     const flashcardDoc = await PDFDocument.load(flashcardBytes);
     expect(flashcardDoc.getPageCount()).toBe(2);
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("16. One-click sample PDF loaders across academic and project tools", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => {
+      pageErrors.push(err.message);
+    });
+
+    await page.goto("/skripsi");
+    await page.getByRole("button", { name: "Muat Contoh PDF" }).click();
+    await expect(page.getByText("6 halaman", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Terapkan Format Skripsi" }).click();
+    const { bytes: skripsiBytes } = await downloadFromRelayBar(page);
+    const skripsiDoc = await PDFDocument.load(skripsiBytes);
+    expect(skripsiDoc.getPageCount()).toBe(6);
+
+    await page.goto("/takeoff");
+    await page.getByRole("button", { name: "Muat Contoh PDF" }).click();
+    await waitForCanvasSized(page.locator("canvas").first());
+    await waitForCanvasSized(page.locator("canvas.cursor-crosshair"));
+
+    await page.goto("/audit");
+    await page.getByRole("button", { name: "Muat Contoh 3 File LPSE" }).click();
+    await expect(page.locator("table tbody tr")).toHaveCount(3);
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("17. Academic tools: Revisi Dosen, Mode Baca & Slide, and Jurnal ke HP", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => {
+      pageErrors.push(err.message);
+    });
+
+    await page.goto("/revisi-dosen");
+    await page.getByRole("button", { name: "Muat Contoh PDF" }).click();
+    const noteItems = page.getByRole("main").locator("ul > li");
+    await expect(noteItems).toHaveCount(4);
+    await expect(noteItems.filter({ hasText: "Dr. Budi Santoso" })).toHaveCount(
+      4,
+    );
+    await expect(page.getByText("0 / 4 selesai")).toBeVisible();
+    await noteItems.first().locator('input[type="checkbox"]').check();
+    await expect(page.getByText("1 / 4 selesai")).toBeVisible();
+    await page
+      .getByRole("button", { name: "Buat PDF Checklist Revisi" })
+      .click();
+    const { bytes: advisorBytes } = await downloadFromRelayBar(page);
+    const advisorText = (await extractPdfPagesText(advisorBytes)).join(" ");
+    expect(advisorText).toContain("Dr. Budi Santoso");
+    expect(advisorText).toContain("[x]");
+
+    await page.goto("/invert-pdf");
+    await page.getByRole("button", { name: "Muat Contoh PDF" }).click();
+    await waitForCanvasSized(page.locator("canvas").nth(0));
+    await waitForCanvasSized(page.locator("canvas").nth(1));
+    await page
+      .getByRole("button", { name: "Konversi Semua Halaman (3 Hal.)" })
+      .click();
+    const { bytes: colorModeBytes } = await downloadFromRelayBar(page);
+    const colorModeDoc = await PDFDocument.load(colorModeBytes);
+    expect(colorModeDoc.getPageCount()).toBe(3);
+
+    await page.goto("/jurnal-mobile");
+    await page.getByRole("button", { name: "Muat Contoh PDF" }).click();
+    await expect(page.getByText(/2 halaman sumber/)).toBeVisible();
+    await page
+      .getByRole("button", { name: "Konversi ke PDF Layar HP" })
+      .click();
+    const { bytes: mobileBytes } = await downloadFromRelayBar(page);
+    const mobileDoc = await PDFDocument.load(mobileBytes);
+    expect(mobileDoc.getPageCount()).toBeGreaterThan(2);
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("18. Academic tools: Sitasi & DOI, Ringkasan Ujian, Pembuat Ujian, and Ekstrak Jurnal", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => {
+      pageErrors.push(err.message);
+    });
+
+    await page.goto("/sitasi");
+    await page.getByRole("button", { name: "Muat Contoh PDF" }).click();
+    await expect(
+      page.getByRole("button", { name: /10\.1109\/JSEN\.2025\.004218/ }),
+    ).toBeVisible();
+    const citationPreview = page.getByRole("main").locator("pre");
+    await page.getByRole("tab", { name: "BibTeX" }).click();
+    await expect(citationPreview).toContainText(/@(?:article|book|misc)\{/);
+    await expect(citationPreview).toContainText("10.1109/JSEN.2025.004218");
+    await page.getByRole("tab", { name: "RIS" }).click();
+    await expect(citationPreview).toContainText("TY  -");
+    await expect(citationPreview).toContainText("ER  -");
+    await page.getByRole("button", { name: "Buat PDF Daftar Pustaka" }).click();
+    const { bytes: citationPdfBytes } = await downloadFromRelayBar(page);
+    const citationDoc = await PDFDocument.load(citationPdfBytes);
+    expect(citationDoc.getPageCount()).toBeGreaterThanOrEqual(1);
+
+    await page.goto("/cheat-sheet");
+    await page
+      .getByRole("button", { name: "Muat Contoh Materi Ujian" })
+      .click();
+    await page
+      .getByRole("button", { name: "Buat PDF Lembar Ringkasan" })
+      .click();
+    const { bytes: cheatSheetBytes } = await downloadFromRelayBar(page);
+    const cheatSheetDoc = await PDFDocument.load(cheatSheetBytes);
+    expect(cheatSheetDoc.getPageCount()).toBeGreaterThanOrEqual(1);
+
+    await page.goto("/lembar-ujian");
+    await page.getByRole("button", { name: "Muat Contoh Soal Ujian" }).click();
+    await page.getByLabel(/Buat Paket B/).check();
+    await page.getByLabel(/Sertakan Lembar Jawaban \(LJK\)/).check();
+    await page
+      .getByRole("button", { name: "Buat Lembar Ujian & Kunci Jawaban" })
+      .click();
+    const { bytes: paketABytes } = await downloadFromRelayBar(page);
+    const paketADoc = await PDFDocument.load(paketABytes);
+    expect(paketADoc.getPageCount()).toBeGreaterThanOrEqual(2);
+
+    const answerKeyPromise = page.waitForEvent("download");
+    await page
+      .getByRole("button", { name: "Unduh Kunci Jawaban (PDF)" })
+      .click();
+    const answerKeyDownload = await answerKeyPromise;
+    const answerKeyPath = await answerKeyDownload.path();
+    if (!answerKeyPath) {
+      throw new Error("Answer key downloaded file path is unavailable");
+    }
+    const answerKeyBytes = new Uint8Array(await readFile(answerKeyPath));
+    const answerKeyDoc = await PDFDocument.load(answerKeyBytes);
+    expect(answerKeyDoc.getPageCount()).toBeGreaterThanOrEqual(1);
+
+    await page.goto("/ekstrak-jurnal");
+    await page.getByRole("button", { name: "Muat Contoh PDF" }).click();
+    await expect(
+      page.getByRole("heading", {
+        name: /Struktur Bagian Jurnal \([1-9]\d*\)/,
+      }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", {
+        name: /Tabel Angka Terdeteksi \([1-9]\d*\)/,
+      }),
+    ).toBeVisible();
+    const extractedTable = page.getByRole("main").locator("table").first();
+    await expect(extractedTable).toBeVisible();
+    await expect(extractedTable).toContainText("ResNet-50");
+    const mdPreview = page.getByLabel("Pratinjau Markdown hasil ekstraksi");
+    await expect(mdPreview).toBeVisible();
+    const mdValue = await mdPreview.inputValue();
+    expect(mdValue).toMatch(/Abstract|Abstrak/i);
+    expect(mdValue).toMatch(/Methodology|Metodologi/i);
+    expect(mdValue).toMatch(/Results|Hasil/i);
 
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);

@@ -158,6 +158,7 @@ export function BleedPage() {
       {!doc ? (
         <PdfDropzone
           allowActiveDoc={true}
+          sampleId="bleed-poster"
           onFilesSelected={async (files) => {
             const file = files[0];
             if (file) {

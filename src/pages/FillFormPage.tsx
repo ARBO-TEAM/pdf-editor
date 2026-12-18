@@ -227,6 +227,7 @@ export function FillFormPage() {
         onFilesSelected={handleFilesSelected}
         onUseActiveDoc={handleUseActiveDoc}
         label="Unggah PDF yang memiliki kolom formulir"
+        sampleId="form-sample"
       />
 
       {errorMsg && (

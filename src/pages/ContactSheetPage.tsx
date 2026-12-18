@@ -7,6 +7,7 @@
   ImagePlus,
   LayoutGrid,
   Loader2,
+  Sparkles,
   Trash2,
 } from "lucide-react";
 import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
@@ -28,6 +29,7 @@ import {
   sanitizeWinAnsi,
   truncateWinAnsiToWidth,
 } from "../lib/print-media";
+import { generateSampleContactSheetSet } from "../lib/sample-pdfs";
 
 interface ContactSheetItem {
   id: string;
@@ -159,6 +161,7 @@ export function ContactSheetPage() {
   const [items, setItems] = useState<ContactSheetItem[]>([]);
   const [sourceName, setSourceName] = useState<string>("moodboard.pdf");
   const [isImportingPdf, setIsImportingPdf] = useState(false);
+  const [isLoadingSample, setIsLoadingSample] = useState(false);
   const [pdfImportProgress, setPdfImportProgress] = useState(0);
   const [isBuilding, setIsBuilding] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -273,6 +276,78 @@ export function ContactSheetPage() {
       toast.error(msg);
     } finally {
       setIsImportingPdf(false);
+    }
+  };
+
+  const handleLoadSampleCards = async () => {
+    if (isLoadingSample || isImportingPdf) {
+      return;
+    }
+    setErrorMsg(null);
+    setOutputPdf(null);
+    setIsLoadingSample(true);
+    const extracted: ContactSheetItem[] = [];
+    try {
+      const sampleFiles = await generateSampleContactSheetSet();
+
+      for (const file of sampleFiles) {
+        const buffer = await file.arrayBuffer();
+        const proxy = await loadPdfDocument(buffer);
+        try {
+          const canvas = document.createElement("canvas");
+          const { width, height } = await renderPageToCanvas(
+            proxy,
+            1,
+            canvas,
+            1.5,
+          );
+          const blob = await new Promise<Blob>((resolve, reject) => {
+            canvas.toBlob(
+              (result) => {
+                if (result) resolve(result);
+                else reject(new Error("Gagal merender kartu contoh ke frame."));
+              },
+              "image/jpeg",
+              0.9,
+            );
+          });
+          const bytes = new Uint8Array(await blob.arrayBuffer());
+          const previewUrl = URL.createObjectURL(blob);
+          const label = file.name.replace(/\.pdf$/i, "");
+          extracted.push({
+            id: `${Date.now()}-${label}-${Math.random().toString(36).slice(2, 7)}`,
+            caption: label,
+            sourceLabel: "Contoh PDF",
+            mime: "image/jpeg",
+            bytes,
+            width,
+            height,
+            previewUrl,
+          });
+        } finally {
+          await proxy.cleanup();
+        }
+      }
+
+      if (items.length === 0) {
+        setSourceName("contoh-kartu-desain.pdf");
+      }
+      setItems((prev) => [...prev, ...extracted]);
+      toast.success(
+        `${extracted.length} kartu desain contoh berhasil dimuat ke grid.`,
+      );
+    } catch (err) {
+      for (const item of extracted) {
+        URL.revokeObjectURL(item.previewUrl);
+      }
+      const msg =
+        err instanceof Error
+          ? err.message
+          : "Gagal memuat contoh kartu desain.";
+      setErrorMsg(msg);
+      toast.error(msg);
+    } finally {
+      setIsLoadingSample(false);
     }
   };
 
@@ -577,6 +652,26 @@ export function ContactSheetPage() {
           label="Atau ekstrak halaman PDF ke dalam grid"
           hint="Setiap halaman PDF akan menjadi satu frame yang bisa diurutkan dan diberi keterangan."
         />
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--c-border-strong)] bg-[var(--c-surface-alt)] px-4 py-3">
+        <p className="min-w-0 flex-1 text-xs leading-relaxed text-[var(--c-ink-muted)]">
+          Belum punya berkas desain? Muat 4 kartu desain A5 contoh langsung ke
+          grid contact sheet untuk mencoba tata letak dan ekspor PDF.
+        </p>
+        <button
+          type="button"
+          onClick={() => void handleLoadSampleCards()}
+          disabled={isLoadingSample || isImportingPdf}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--c-accent)]/40 bg-[var(--c-accent-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--c-accent-ink)] transition-colors hover:border-[var(--c-accent)] disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {isLoadingSample ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Sparkles className="h-3.5 w-3.5" />
+          )}
+          <span>Muat Contoh 4 Kartu Desain</span>
+        </button>
       </div>
 
       {isImportingPdf && (

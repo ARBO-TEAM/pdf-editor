@@ -162,6 +162,34 @@ const FlashcardPage = lazyPage(
   () => import("./pages/FlashcardPage"),
   "FlashcardPage",
 );
+const AdvisorNotesPage = lazyPage(
+  () => import("./pages/AdvisorNotesPage"),
+  "AdvisorNotesPage",
+);
+const PdfColorModePage = lazyPage(
+  () => import("./pages/PdfColorModePage"),
+  "PdfColorModePage",
+);
+const JournalMobilePage = lazyPage(
+  () => import("./pages/JournalMobilePage"),
+  "JournalMobilePage",
+);
+const CitationPage = lazyPage(
+  () => import("./pages/CitationPage"),
+  "CitationPage",
+);
+const CheatSheetPage = lazyPage(
+  () => import("./pages/CheatSheetPage"),
+  "CheatSheetPage",
+);
+const ExamSheetPage = lazyPage(
+  () => import("./pages/ExamSheetPage"),
+  "ExamSheetPage",
+);
+const JournalExtractPage = lazyPage(
+  () => import("./pages/JournalExtractPage"),
+  "JournalExtractPage",
+);
 
 const ROUTE_COMPONENTS: Record<string, LazyExoticComponent<ComponentType>> = {
   "/": HomePage,
@@ -204,6 +232,13 @@ const ROUTE_COMPONENTS: Record<string, LazyExoticComponent<ComponentType>> = {
   "/handout": HandoutPage,
   "/book-split": BookSplitPage,
   "/flashcard": FlashcardPage,
+  "/revisi-dosen": AdvisorNotesPage,
+  "/invert-pdf": PdfColorModePage,
+  "/jurnal-mobile": JournalMobilePage,
+  "/sitasi": CitationPage,
+  "/cheat-sheet": CheatSheetPage,
+  "/lembar-ujian": ExamSheetPage,
+  "/ekstrak-jurnal": JournalExtractPage,
 };
 
 function RouteFallback() {

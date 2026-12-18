@@ -17,6 +17,7 @@ import {
   groupStatus,
   type RegisterRow,
 } from "../lib/revision-register";
+import { generateSampleRevisionSet } from "../lib/sample-pdfs";
 import { titleBlockRegionSchema } from "../lib/schemas";
 import { extractRegionText, type TitleBlockRegion } from "../lib/tender-pack";
 
@@ -347,6 +348,9 @@ export function RevisionPage() {
               allowActiveDoc={false}
               label={`Unggah PDF ${SLOT_LABEL[slot]}`}
               onFilesSelected={(picked) => void addFiles(slot, picked)}
+              onLoadCustomSample={generateSampleRevisionSet}
+              sampleLabel="Muat Contoh 3 Gambar Revisi"
+              sampleGuide="Unggah beberapa gambar teknik PDF ber-kop gambar untuk memindai daftar revisi otomatis."
             />
             {files[slot].length > 0 && (
               <ul className="space-y-1">
