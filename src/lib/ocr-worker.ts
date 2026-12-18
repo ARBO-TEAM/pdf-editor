@@ -7,7 +7,10 @@ export interface OcrWorkerRequest {
 
 export type OcrWorkerMessage =
   | { type: "progress"; stage: string; progress: number; page?: number }
-  | { type: "done"; pages: Array<{ page: number; text: string }> }
+  | {
+      type: "done";
+      pages: Array<{ page: number; text: string; markdown: string }>;
+    }
   | { type: "error"; message: string };
 
 self.onmessage = async (event: MessageEvent<OcrWorkerRequest>) => {
@@ -33,7 +36,7 @@ self.onmessage = async (event: MessageEvent<OcrWorkerRequest>) => {
       progress: 0.15,
     } satisfies OcrWorkerMessage);
 
-    const pages: Array<{ page: number; text: string }> = [];
+    const pages: Array<{ page: number; text: string; markdown: string }> = [];
     const total = images.length;
 
     for (let i = 0; i < total; i++) {
@@ -51,6 +54,7 @@ self.onmessage = async (event: MessageEvent<OcrWorkerRequest>) => {
       pages.push({
         page: item.page,
         text: pageResult.text.trim(),
+        markdown: (pageResult.markdown ?? pageResult.text).trim(),
       });
 
       self.postMessage({

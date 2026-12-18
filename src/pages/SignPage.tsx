@@ -31,6 +31,10 @@ import {
 } from "../context/ActiveDocumentContext";
 import { loadPdfDocument, renderPageToCanvas } from "../lib/pdf-worker";
 import {
+  removeBackgroundAi,
+  removePaperBackgroundCanvas,
+} from "../lib/ai-lazy";
+import {
   deleteSignature,
   listSignatures,
   type SavedSignature,
@@ -40,6 +44,8 @@ import {
 type SignatureTab = "draw" | "upload" | "type";
 
 const MAX_SAVED_SIGNATURES = 8;
+const ACCEPTED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+const ACCEPTED_IMAGE_EXT_RE = /\.(png|jpe?g|webp)$/i;
 
 function dataUrlToUint8Array(dataUrl: string): Uint8Array {
   const parts = dataUrl.split(",");
@@ -50,6 +56,51 @@ function dataUrlToUint8Array(dataUrl: string): Uint8Array {
     bytes[i] = binary.charCodeAt(i);
   }
   return bytes;
+}
+
+async function embedSignatureImage(
+  pdfDoc: PDFDocument,
+  dataUrl: string,
+): Promise<Awaited<ReturnType<PDFDocument["embedPng"]>>> {
+  if (dataUrl.startsWith("data:image/jpeg")) {
+    return pdfDoc.embedJpg(dataUrlToUint8Array(dataUrl));
+  }
+  if (dataUrl.startsWith("data:image/png")) {
+    return pdfDoc.embedPng(dataUrlToUint8Array(dataUrl));
+  }
+  const response = await fetch(dataUrl);
+  const blob = await response.blob();
+  const bitmap = await createImageBitmap(blob);
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      throw new Error("Konteks kanvas 2D tidak tersedia.");
+    }
+    ctx.drawImage(bitmap, 0, 0);
+    const pngDataUrl = canvas.toDataURL("image/png");
+    return pdfDoc.embedPng(dataUrlToUint8Array(pngDataUrl));
+  } finally {
+    bitmap.close();
+  }
+}
+
+function formatBgStatus(status: string): string {
+  if (status === "running") {
+    return "Menghapus latar belakang dengan MODNet...";
+  }
+  if (status === "progress" || status === "progress_total") {
+    return "Mengunduh model MODNet...";
+  }
+  if (status === "done" || status === "ready") {
+    return "Menyiapkan model MODNet...";
+  }
+  if (status === "initiate" || status === "download") {
+    return "Memuat model MODNet...";
+  }
+  return status || "Memproses gambar...";
 }
 
 function formatDateStamp(): string {
@@ -77,8 +128,13 @@ export function SignPage() {
   const [sigName, setSigName] = useState("Tanda Tangan Utama");
   const [penColor, setPenColor] = useState("#0f172a");
   const [typedText, setTypedText] = useState("Budi Santoso");
+  const [uploadedImageFile, setUploadedImageFile] = useState<File | null>(null);
   const [uploadedDataUrl, setUploadedDataUrl] = useState<string | null>(null);
   const [activeDataUrl, setActiveDataUrl] = useState<string | null>(null);
+  const [isRemovingBg, setIsRemovingBg] = useState(false);
+  const [bgProgress, setBgProgress] = useState(0);
+  const [bgStatus, setBgStatus] = useState("");
+  const [bgError, setBgError] = useState<string | null>(null);
 
   const [savedList, setSavedList] = useState<SavedSignature[]>([]);
   const [includeDateStamp, setIncludeDateStamp] = useState(true);
@@ -226,18 +282,22 @@ export function SignPage() {
     }
   };
 
-  const handlePngUpload = (e: ChangeEvent<HTMLInputElement>) => {
+  const handleImageUpload = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
     if (
-      file.type !== "image/png" &&
-      !file.name.toLowerCase().endsWith(".png")
+      !ACCEPTED_IMAGE_TYPES.has(file.type) &&
+      !ACCEPTED_IMAGE_EXT_RE.test(file.name)
     ) {
-      setErrorMsg("Harap unggah file PNG transparan (.png).");
+      setErrorMsg("Harap unggah file gambar (PNG, JPG, atau WebP).");
       return;
     }
     setErrorMsg(null);
+    setBgError(null);
+    setBgProgress(0);
+    setBgStatus("");
+    setUploadedImageFile(file);
     const reader = new FileReader();
     reader.onload = () => {
       const result = typeof reader.result === "string" ? reader.result : null;
@@ -245,6 +305,59 @@ export function SignPage() {
       setActiveDataUrl(result);
     };
     reader.readAsDataURL(file);
+  };
+
+  const handleRemovePaperBackground = async () => {
+    if (!uploadedImageFile || isRemovingBg) return;
+    setIsRemovingBg(true);
+    setBgError(null);
+    setBgProgress(0);
+    setBgStatus("Membersihkan latar putih...");
+    try {
+      const cleanedDataUrl =
+        await removePaperBackgroundCanvas(uploadedImageFile);
+      setUploadedDataUrl(cleanedDataUrl);
+      setActiveDataUrl(cleanedDataUrl);
+      setBgProgress(100);
+      setBgStatus("Latar putih berhasil dibersihkan.");
+    } catch (err) {
+      setBgError(
+        err instanceof Error
+          ? err.message
+          : "Gagal membersihkan latar putih pada gambar.",
+      );
+    } finally {
+      setIsRemovingBg(false);
+    }
+  };
+
+  const handleRemoveBackgroundAi = async () => {
+    if (!uploadedImageFile || isRemovingBg) return;
+    setIsRemovingBg(true);
+    setBgError(null);
+    setBgProgress(0);
+    setBgStatus("Memuat model MODNet...");
+    try {
+      const cleanedDataUrl = await removeBackgroundAi(
+        uploadedImageFile,
+        (p, status) => {
+          setBgProgress(Math.round(Math.min(1, Math.max(0, p)) * 100));
+          setBgStatus(formatBgStatus(status));
+        },
+      );
+      setUploadedDataUrl(cleanedDataUrl);
+      setActiveDataUrl(cleanedDataUrl);
+      setBgProgress(100);
+      setBgStatus("Latar belakang berhasil dihapus.");
+    } catch (err) {
+      setBgError(
+        err instanceof Error
+          ? err.message
+          : "Gagal menghapus latar belakang dengan AI (MODNet).",
+      );
+    } finally {
+      setIsRemovingBg(false);
+    }
   };
 
   const renderTypedSignatureDataUrl = useCallback((): string | null => {
@@ -329,8 +442,7 @@ export function SignPage() {
     setErrorMsg(null);
     try {
       const pdfDoc = await PDFDocument.load(docState.buffer);
-      const pngBytes = dataUrlToUint8Array(activeDataUrl);
-      const pngImage = await pdfDoc.embedPng(pngBytes);
+      const pngImage = await embedSignatureImage(pdfDoc, activeDataUrl);
       const page = pdfDoc.getPages()[placement.page - 1];
       if (!page) {
         throw new Error("Halaman tujuan tidak ditemukan.");
@@ -414,7 +526,7 @@ export function SignPage() {
             {(
               [
                 { id: "draw", label: "Coretan", icon: PenTool },
-                { id: "upload", label: "Unggah PNG", icon: Upload },
+                { id: "upload", label: "Unggah Gambar", icon: Upload },
                 { id: "type", label: "Ketik", icon: Type },
               ] as const
             ).map((tab) => {
@@ -487,23 +599,71 @@ export function SignPage() {
               >
                 <Upload className="h-5 w-5 text-indigo-400" />
                 <span className="text-xs font-medium text-slate-300">
-                  Pilih file PNG transparan
+                  Pilih gambar tanda tangan (PNG, JPG, WebP)
                 </span>
                 <input
                   id={uploadInputId}
                   type="file"
-                  accept=".png,image/png"
-                  onChange={handlePngUpload}
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={handleImageUpload}
                   className="sr-only"
                 />
               </label>
               {uploadedDataUrl && (
-                <div className="flex justify-center rounded-xl border border-slate-800 bg-white p-2">
-                  <img
-                    src={uploadedDataUrl}
-                    alt="Pratinjau PNG"
-                    className="max-h-24 object-contain"
-                  />
+                <div className="space-y-2">
+                  <div className="flex justify-center rounded-xl border border-slate-800 bg-white p-2">
+                    <img
+                      src={uploadedDataUrl}
+                      alt="Pratinjau gambar tanda tangan"
+                      className="max-h-24 object-contain"
+                    />
+                  </div>
+                  {uploadedImageFile && (
+                    <div className="grid gap-2">
+                      <button
+                        type="button"
+                        onClick={handleRemovePaperBackground}
+                        disabled={isRemovingBg}
+                        className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-100 transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <span>Bersihkan Latar Putih (Instan)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleRemoveBackgroundAi}
+                        disabled={isRemovingBg}
+                        className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-500 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-indigo-600 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {isRemovingBg && (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        )}
+                        <span>Hapus Latar AI (MODNet)</span>
+                      </button>
+                    </div>
+                  )}
+                  {isRemovingBg && (
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[11px] text-slate-300">
+                        <span>{bgStatus || "Memproses gambar..."}</span>
+                        <span>{bgProgress}%</span>
+                      </div>
+                      <div className="h-1.5 overflow-hidden rounded-full bg-slate-800">
+                        <div
+                          className="h-full bg-indigo-500 transition-all"
+                          style={{ width: `${bgProgress}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                  {bgError && (
+                    <div
+                      role="alert"
+                      className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300"
+                    >
+                      <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+                      <span>{bgError}</span>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

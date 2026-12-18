@@ -234,3 +234,51 @@ export async function extractEmbeddedImages(
 
   return results;
 }
+
+export interface NormalizedTextItem {
+  str: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+function clamp01(value: number): number {
+  return Math.max(0, Math.min(1, value));
+}
+
+export async function extractPageTextItems(
+  doc: pdfjsLib.PDFDocumentProxy,
+  pageNumber: number,
+): Promise<NormalizedTextItem[]> {
+  const page = await doc.getPage(pageNumber);
+  const viewport = page.getViewport({ scale: 1 });
+  const content = await page.getTextContent();
+  const items: NormalizedTextItem[] = [];
+
+  for (const raw of content.items) {
+    if (!("str" in raw)) continue;
+    const str = raw.str;
+    if (!str.trim()) continue;
+
+    const tx = pdfjsLib.Util.transform(viewport.transform, raw.transform);
+    const left = tx[4] ?? 0;
+    const baselineY = tx[5] ?? 0;
+    const fontHeight = Math.max(
+      8,
+      Math.hypot(tx[2] ?? 0, tx[3] ?? 0) || raw.height || 12,
+    );
+    const itemWidth = Math.max(4, raw.width * viewport.scale);
+
+    const x = clamp01(left / viewport.width);
+    const y = clamp01((baselineY - fontHeight * 0.88) / viewport.height);
+    const w = Math.min(1 - x, clamp01(itemWidth / viewport.width));
+    const h = Math.min(1 - y, clamp01((fontHeight * 1.25) / viewport.height));
+
+    if (w > 0 && h > 0) {
+      items.push({ str, x, y, w, h });
+    }
+  }
+
+  return items;
+}

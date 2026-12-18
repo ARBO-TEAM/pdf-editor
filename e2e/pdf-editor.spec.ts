@@ -712,4 +712,71 @@ test.describe("PDF Studio E2E", () => {
     await page.keyboard.press("Escape");
     await expect(menuTrigger).toBeFocused();
   });
+
+  test("7. AI-assisted features (PII auto-redact, Viewer search, OCR Markdown option, Sign background cleanup)", async ({
+    page,
+  }) => {
+    const piiPdf = await createTextPdf([
+      "Kontak: rahasia@contoh.id",
+      "Telepon: 081234567890",
+      "Lampiran klausa pembayaran kontrak ketiga",
+    ]);
+
+    await page.goto("/redact");
+    await uploadPdf(page.locator('input[type="file"]'), piiPdf, "pii.pdf");
+    await waitForCanvasSized(page.locator("canvas").first());
+    await page
+      .getByRole("button", { name: "Pindai PII Instan (Regex)" })
+      .click();
+    await expect(page.getByText(/EMAIL_ADDRESS/i)).toBeVisible();
+    await expect(page.getByText(/PHONE_NUMBER/i)).toBeVisible();
+    await expect(page.getByText(/2 kotak redaksi ditandai/i)).toBeVisible();
+
+    await page
+      .getByRole("button", { name: "Terapkan Redaksi Permanen" })
+      .click();
+    const { bytes: redactedPiiBytes } = await downloadFromRelayBar(page);
+    const extracted = await extractPdfPagesText(redactedPiiBytes);
+    expect(extracted[0] ?? "").not.toContain("rahasia@contoh.id");
+    expect(extracted[1] ?? "").not.toContain("081234567890");
+    expect(extracted[2] ?? "").toContain("Lampiran klausa pembayaran");
+
+    await page.goto("/viewer");
+    await uploadPdf(page.locator('input[type="file"]'), piiPdf, "cari.pdf");
+    await waitForCanvasSized(page.locator("canvas").first());
+    const searchBox = page.getByLabel("Cari teks atau makna di PDF");
+    await searchBox.fill("klausa pembayaran");
+    await page.getByRole("button", { name: "Cari Kata" }).click();
+    const jumpBtn = page.getByRole("button", { name: /Halaman 3/i }).first();
+    await expect(jumpBtn).toBeVisible();
+    await jumpBtn.click();
+    await expect(page.getByLabel("Nomor halaman")).toHaveValue("3");
+
+    await page.goto("/ocr");
+    await uploadPdf(page.locator('input[type="file"]'), piiPdf, "ocr-md.pdf");
+    await expect(
+      page.getByRole("button", { name: /Markdown Terstruktur \(\.md\)/ }),
+    ).toBeVisible();
+    await page
+      .getByRole("button", { name: /Markdown Terstruktur \(\.md\)/ })
+      .click();
+
+    await page.goto("/sign");
+    await page.getByRole("button", { name: "Unggah Gambar" }).click();
+    const pngBase64 =
+      "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAADklEQVR4nGP4z8DwH4kBAL7fB/2pY2uLAAAAAElFTkSuQmCC";
+    await page.locator('input[type="file"][accept*="image/"]').setInputFiles({
+      name: "ttd-kertas.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(pngBase64, "base64"),
+    });
+    const cleanBtn = page.getByRole("button", {
+      name: "Bersihkan Latar Putih (Instan)",
+    });
+    await expect(cleanBtn).toBeVisible();
+    await cleanBtn.click();
+    await expect(
+      page.getByRole("button", { name: "Hapus Latar AI (MODNet)" }),
+    ).toBeVisible();
+  });
 });

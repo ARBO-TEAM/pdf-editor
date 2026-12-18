@@ -11,7 +11,7 @@ import { ocrSchema } from "../lib/schemas";
 
 interface OcrFormValues extends Record<string, unknown> {
   languages: Array<"eng" | "ind">;
-  outputMode: "txt" | "pdf";
+  outputMode: "txt" | "md" | "pdf";
 }
 
 function sanitizeForWinAnsi(input: string): string {
@@ -48,9 +48,12 @@ export function OcrPage() {
   const [progress, setProgress] = useState(0);
   const [stageLabel, setStageLabel] = useState("");
   const [recognizedText, setRecognizedText] = useState<string | null>(null);
+  const [recognizedMarkdown, setRecognizedMarkdown] = useState<string | null>(
+    null,
+  );
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [outputBytes, setOutputBytes] = useState<Uint8Array | null>(null);
-  const [outputExt, setOutputExt] = useState<"txt" | "pdf">("pdf");
+  const [outputExt, setOutputExt] = useState<"txt" | "md" | "pdf">("pdf");
 
   const { values, fieldErrors, isValid, setField } = useZodForm<OcrFormValues>(
     ocrSchema,
@@ -67,6 +70,7 @@ export function OcrPage() {
     setSourceDoc({ name: file.name, buffer });
     setOutputBytes(null);
     setRecognizedText(null);
+    setRecognizedMarkdown(null);
     setErrorMsg(null);
   };
 
@@ -74,6 +78,7 @@ export function OcrPage() {
     setSourceDoc({ name: doc.name, buffer: doc.buffer });
     setOutputBytes(null);
     setRecognizedText(null);
+    setRecognizedMarkdown(null);
     setErrorMsg(null);
   };
 
@@ -94,6 +99,7 @@ export function OcrPage() {
     setErrorMsg(null);
     setOutputBytes(null);
     setRecognizedText(null);
+    setRecognizedMarkdown(null);
 
     try {
       const pdfProxy = await loadPdfDocument(sourceDoc.buffer);
@@ -120,10 +126,15 @@ export function OcrPage() {
       );
 
       setRecognizedText(ocrResult.fullText);
+      setRecognizedMarkdown(ocrResult.fullMarkdown);
 
       if (values.outputMode === "txt") {
         const encoded = new TextEncoder().encode(ocrResult.fullText);
         setOutputExt("txt");
+        setOutputBytes(encoded);
+      } else if (values.outputMode === "md") {
+        const encoded = new TextEncoder().encode(ocrResult.fullMarkdown);
+        setOutputExt("md");
         setOutputBytes(encoded);
       } else {
         setStageLabel("Menyisipkan lapisan teks tersembunyi ke PDF...");
@@ -210,6 +221,7 @@ export function OcrPage() {
                 setSourceDoc(null);
                 setOutputBytes(null);
                 setRecognizedText(null);
+                setRecognizedMarkdown(null);
                 setErrorMsg(null);
               }}
               className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
@@ -255,7 +267,7 @@ export function OcrPage() {
               <p className="mb-2 text-xs font-medium text-slate-300">
                 Format Output
               </p>
-              <div className="grid gap-2.5 sm:grid-cols-2">
+              <div className="grid gap-2.5 sm:grid-cols-3">
                 {(
                   [
                     {
@@ -267,6 +279,11 @@ export function OcrPage() {
                       mode: "txt",
                       title: "File Teks (.txt)",
                       desc: "Mengunduh seluruh teks hasil OCR sebagai dokumen teks polos.",
+                    },
+                    {
+                      mode: "md",
+                      title: "Markdown Terstruktur (.md)",
+                      desc: "Mengekspor heading, daftar, dan tabel terdeteksi oleh Indra OCR sebagai file Markdown.",
                     },
                   ] as const
                 ).map((opt) => (
@@ -336,19 +353,26 @@ export function OcrPage() {
             </div>
           )}
 
-          {recognizedText !== null && (
-            <div className="space-y-2 rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
-              <p className="text-xs font-semibold text-slate-300">
-                Pratinjau Teks Hasil OCR
-              </p>
-              <textarea
-                readOnly
-                rows={6}
-                value={recognizedText || "(Tidak ada teks yang terdeteksi)"}
-                className="w-full rounded-xl border border-slate-800 bg-slate-950 p-3 text-xs text-slate-200 focus:outline-none"
-              />
-            </div>
-          )}
+          {(() => {
+            const previewContent =
+              values.outputMode === "md" ? recognizedMarkdown : recognizedText;
+            if (previewContent === null) return null;
+            return (
+              <div className="space-y-2 rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
+                <p className="text-xs font-semibold text-slate-300">
+                  {values.outputMode === "md"
+                    ? "Pratinjau Markdown Hasil OCR"
+                    : "Pratinjau Teks Hasil OCR"}
+                </p>
+                <textarea
+                  readOnly
+                  rows={6}
+                  value={previewContent || "(Tidak ada teks yang terdeteksi)"}
+                  className="w-full rounded-xl border border-slate-800 bg-slate-950 p-3 text-xs text-slate-200 focus:outline-none"
+                />
+              </div>
+            );
+          })()}
 
           {outputBytes && (
             <OutputRelayBar
@@ -356,6 +380,9 @@ export function OcrPage() {
               sourceName={sourceDoc.name}
               defaultSuffix="ocr"
               ext={outputExt}
+              mimeType={
+                outputExt === "md" ? "text/markdown;charset=utf-8" : undefined
+              }
               currentTool="/ocr"
             />
           )}

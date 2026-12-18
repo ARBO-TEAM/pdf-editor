@@ -18,7 +18,11 @@ function omitOversizedOrtWasm(): Plugin {
 export default defineConfig({
   plugins: [react(), tailwindcss(), omitOversizedOrtWasm()],
   optimizeDeps: {
-    exclude: ["@mssio/qpdf-wasm", "onnxruntime-web"],
+    exclude: [
+      "@mssio/qpdf-wasm",
+      "onnxruntime-web",
+      "@huggingface/transformers",
+    ],
   },
   worker: {
     format: "es",
@@ -31,6 +35,8 @@ export default defineConfig({
           if (id.includes("@mssio/qpdf-wasm")) return "qpdf-wasm";
           if (id.includes("ppu-indra-ocr") || id.includes("onnxruntime-web"))
             return "indra-ocr";
+          if (id.includes("@huggingface/transformers"))
+            return "hf-transformers";
           if (id.includes("pdfjs-dist")) return "pdfjs";
           if (id.includes("pdf-lib")) return "pdf-lib";
         },

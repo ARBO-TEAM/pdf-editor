@@ -2,9 +2,12 @@ import {
   AlertCircle,
   ChevronLeft,
   ChevronRight,
+  Cpu,
   Eraser,
   EyeOff,
   Loader2,
+  ScanSearch,
+  ShieldAlert,
   Trash2,
 } from "lucide-react";
 import { PDFDocument } from "pdf-lib";
@@ -13,7 +16,18 @@ import { type PointerEvent, useEffect, useMemo, useRef, useState } from "react";
 import { OutputRelayBar } from "../components/OutputRelayBar";
 import { PdfDropzone } from "../components/PdfDropzone";
 import type { ActiveDocument } from "../context/ActiveDocumentContext";
-import { loadPdfDocument, renderPageToCanvas } from "../lib/pdf-worker";
+import { detectPiiAi } from "../lib/ai-lazy";
+import {
+  extractPageText,
+  extractPageTextItems,
+  loadPdfDocument,
+  renderPageToCanvas,
+} from "../lib/pdf-worker";
+import {
+  detectPiiRegex,
+  findTextBoxesForTerms,
+  type PiiMatch,
+} from "../lib/pii-detect";
 
 interface RedactBox {
   id: string;
@@ -22,6 +36,14 @@ interface RedactBox {
   w: number;
   h: number;
 }
+
+interface DetectedPiiItem {
+  page: number;
+  label: string;
+  value: string;
+}
+
+type PiiScanMode = "regex" | "ai";
 
 interface DragState {
   startX: number;
@@ -32,6 +54,34 @@ interface DragState {
 
 function clamp01(value: number): number {
   return Math.min(1, Math.max(0, value));
+}
+
+function isDuplicateBox(
+  existing: readonly RedactBox[],
+  candidate: { x: number; y: number; w: number; h: number },
+): boolean {
+  const eps = 0.005;
+  return existing.some(
+    (box) =>
+      Math.abs(box.x - candidate.x) < eps &&
+      Math.abs(box.y - candidate.y) < eps &&
+      Math.abs(box.w - candidate.w) < eps &&
+      Math.abs(box.h - candidate.h) < eps,
+  );
+}
+
+function formatWorkerStatus(
+  status: string,
+  page: number,
+  total: number,
+): string {
+  if (status === "running") {
+    return `Menganalisis halaman ${page}/${total}...`;
+  }
+  if (status === "done" || status === "ready") {
+    return `Model AI siap, memindai halaman ${page}/${total}...`;
+  }
+  return `Memuat model AI (${page}/${total})...`;
 }
 
 function normalizeRect(drag: DragState): {
@@ -79,17 +129,33 @@ export function RedactPage() {
   const [isRendering, setIsRendering] = useState(false);
   const [isApplying, setIsApplying] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [isScanningPii, setIsScanningPii] = useState(false);
+  const [scanMode, setScanMode] = useState<PiiScanMode | null>(null);
+  const [hasScannedPii, setHasScannedPii] = useState(false);
+  const [piiProgress, setPiiProgress] = useState(0);
+  const [piiStatus, setPiiStatus] = useState("");
+  const [detectedPii, setDetectedPii] = useState<DetectedPiiItem[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [outputBytes, setOutputBytes] = useState<Uint8Array | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
 
+  const resetPiiScanState = () => {
+    setIsScanningPii(false);
+    setScanMode(null);
+    setHasScannedPii(false);
+    setPiiProgress(0);
+    setPiiStatus("");
+    setDetectedPii([]);
+  };
+
   const loadBuffer = async (name: string, buffer: ArrayBuffer) => {
     setErrorMsg(null);
     setOutputBytes(null);
     setBoxesByPage({});
     setCurrentPage(1);
+    resetPiiScanState();
     setIsRendering(true);
     try {
       const proxy = await loadPdfDocument(buffer);
@@ -233,6 +299,113 @@ export function RedactPage() {
     setOutputBytes(null);
   };
 
+  const runPiiScan = async (mode: PiiScanMode) => {
+    if (!sourceDoc || !pdfProxy || isScanningPii || isApplying) return;
+
+    setIsScanningPii(true);
+    setScanMode(mode);
+    setHasScannedPii(false);
+    setPiiProgress(0);
+    setPiiStatus(
+      mode === "ai"
+        ? "Menyiapkan model Deteksi PII AI..."
+        : "Memindai teks halaman...",
+    );
+    setErrorMsg(null);
+
+    const numPages = sourceDoc.pageCount;
+    const foundItems: DetectedPiiItem[] = [];
+    const newBoxesByPage: Record<number, RedactBox[]> = {};
+
+    try {
+      for (let pageNum = 1; pageNum <= numPages; pageNum++) {
+        const [pageText, textItems] = await Promise.all([
+          extractPageText(pdfProxy, pageNum),
+          extractPageTextItems(pdfProxy, pageNum),
+        ]);
+
+        let matches: PiiMatch[] = [];
+        if (mode === "regex") {
+          matches = detectPiiRegex(pageText);
+        } else if (pageText.trim().length > 0) {
+          matches = await detectPiiAi(pageText, (p, status) => {
+            const overall = ((pageNum - 1 + p) / numPages) * 100;
+            setPiiProgress(Math.min(100, Math.max(0, Math.round(overall))));
+            setPiiStatus(formatWorkerStatus(status, pageNum, numPages));
+          });
+        }
+
+        for (const match of matches) {
+          foundItems.push({
+            page: pageNum,
+            label: match.label,
+            value: match.value,
+          });
+        }
+
+        if (matches.length > 0 && textItems.length > 0) {
+          const matchedBoxes = findTextBoxesForTerms(textItems, matches);
+          if (matchedBoxes.length > 0) {
+            const existingPageBoxes = boxesByPage[pageNum] ?? [];
+            const addedForPage: RedactBox[] = [];
+
+            for (let idx = 0; idx < matchedBoxes.length; idx++) {
+              const m = matchedBoxes[idx];
+              if (!m) continue;
+              const candidate = { x: m.x, y: m.y, w: m.w, h: m.h };
+              if (
+                !isDuplicateBox(existingPageBoxes, candidate) &&
+                !isDuplicateBox(addedForPage, candidate)
+              ) {
+                addedForPage.push({
+                  id: `pii-${pageNum}-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+                  ...candidate,
+                });
+              }
+            }
+
+            if (addedForPage.length > 0) {
+              newBoxesByPage[pageNum] = addedForPage;
+            }
+          }
+        }
+
+        setPiiProgress(Math.round((pageNum / numPages) * 100));
+      }
+
+      const addedPages = Object.keys(newBoxesByPage);
+      if (addedPages.length > 0) {
+        setBoxesByPage((prev) => {
+          const next = { ...prev };
+          for (const key of addedPages) {
+            const pageNum = Number(key);
+            const additions = newBoxesByPage[pageNum] ?? [];
+            if (additions.length === 0) continue;
+            const existing = next[pageNum] ?? [];
+            const filtered = additions.filter(
+              (box) => !isDuplicateBox(existing, box),
+            );
+            if (filtered.length > 0) {
+              next[pageNum] = [...existing, ...filtered];
+            }
+          }
+          return next;
+        });
+        setOutputBytes(null);
+      }
+
+      setDetectedPii(foundItems);
+      setHasScannedPii(true);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Gagal memindai PII pada dokumen.",
+      );
+    } finally {
+      setIsScanningPii(false);
+      setPiiStatus("");
+    }
+  };
+
   const handleApplyRedaction = async () => {
     if (!sourceDoc || !pdfProxy || totalBoxes === 0) return;
 
@@ -344,6 +517,7 @@ export function RedactPage() {
                 setPdfProxy(null);
                 setBoxesByPage({});
                 setOutputBytes(null);
+                resetPiiScanState();
               }}
               className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
             >
@@ -447,48 +621,155 @@ export function RedactPage() {
             </div>
 
             <aside className="flex flex-col justify-between gap-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-semibold text-slate-100">
-                    Daftar Kotak Redaksi
-                  </h3>
-                  <span className="rounded-full bg-slate-800 px-2 py-0.5 text-xs text-slate-300">
-                    {totalBoxes}
-                  </span>
+              <div className="space-y-4">
+                <div className="space-y-3 border-b border-slate-800 pb-4">
+                  <div className="flex items-center gap-2">
+                    <ShieldAlert className="h-4 w-4 text-indigo-400" />
+                    <h3 className="text-sm font-semibold text-slate-100">
+                      Asisten Deteksi PII
+                    </h3>
+                  </div>
+                  <p className="text-xs text-slate-400">
+                    Deteksi otomatis data sensitif di seluruh halaman untuk
+                    ditandai sebagai kotak redaksi.
+                  </p>
+                  <div className="grid gap-2">
+                    <button
+                      type="button"
+                      disabled={isScanningPii || isApplying}
+                      onClick={() => void runPiiScan("regex")}
+                      className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-100 transition-colors hover:border-indigo-500/50 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {isScanningPii && scanMode === "regex" ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <ScanSearch className="h-3.5 w-3.5 text-indigo-400" />
+                      )}
+                      <span>Pindai PII Instan (Regex)</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isScanningPii || isApplying}
+                      onClick={() => void runPiiScan("ai")}
+                      className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-500 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-indigo-600 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {isScanningPii && scanMode === "ai" ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Cpu className="h-3.5 w-3.5" />
+                      )}
+                      <span>Deteksi PII AI (BERT)</span>
+                    </button>
+                  </div>
+
+                  {isScanningPii && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-xs text-slate-300">
+                        <span className="truncate">
+                          {piiStatus || "Memindai PII..."}
+                        </span>
+                        <span className="font-mono">{piiProgress}%</span>
+                      </div>
+                      <div
+                        role="progressbar"
+                        aria-valuenow={piiProgress}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        className="h-2 overflow-hidden rounded-full bg-slate-800"
+                      >
+                        <div
+                          className="h-full bg-indigo-500 transition-all"
+                          style={{ width: `${piiProgress}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {!isScanningPii && hasScannedPii && (
+                    <div className="space-y-1.5">
+                      {detectedPii.length === 0 ? (
+                        <p className="rounded-xl border border-slate-800 bg-slate-950/80 px-3 py-2 text-xs text-slate-400">
+                          {scanMode === "ai"
+                            ? "Tidak ada PII terdeteksi oleh model AI."
+                            : "Tidak ada PII terdeteksi oleh pola standar."}
+                        </p>
+                      ) : (
+                        <>
+                          <p className="text-xs font-medium text-slate-300">
+                            {detectedPii.length} item PII terdeteksi
+                          </p>
+                          <ul className="max-h-40 space-y-1.5 overflow-y-auto pr-1">
+                            {detectedPii.map((item, idx) => (
+                              <li
+                                key={`${item.page}-${item.label}-${item.value}-${idx}`}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => setCurrentPage(item.page)}
+                                  className="flex w-full items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/80 px-2.5 py-1.5 text-left text-xs transition-colors hover:border-indigo-500/50 hover:bg-slate-800"
+                                >
+                                  <span className="min-w-0 truncate text-slate-200">
+                                    <span className="mr-1.5 rounded bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-300">
+                                      {item.label}
+                                    </span>
+                                    <span>{item.value}</span>
+                                  </span>
+                                  <span className="shrink-0 text-[11px] font-medium text-slate-400">
+                                    Hal. {item.page}
+                                  </span>
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        </>
+                      )}
+                    </div>
+                  )}
                 </div>
 
-                {allBoxesFlat.length === 0 ? (
-                  <p className="rounded-xl border border-dashed border-slate-800 p-4 text-center text-xs text-slate-400">
-                    Belum ada area yang ditandai. Klik dan seret di atas halaman
-                    PDF untuk menambahkan kotak redaksi.
-                  </p>
-                ) : (
-                  <ul className="max-h-80 space-y-2 overflow-y-auto pr-1">
-                    {allBoxesFlat.map(({ page, box, index }) => (
-                      <li
-                        key={box.id}
-                        className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/80 px-3 py-2 text-xs"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => setCurrentPage(page)}
-                          className="text-left text-slate-200 hover:text-indigo-300"
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-semibold text-slate-100">
+                      Daftar Kotak Redaksi
+                    </h3>
+                    <span className="rounded-full bg-slate-800 px-2 py-0.5 text-xs text-slate-300">
+                      {totalBoxes}
+                    </span>
+                  </div>
+
+                  {allBoxesFlat.length === 0 ? (
+                    <p className="rounded-xl border border-dashed border-slate-800 p-4 text-center text-xs text-slate-400">
+                      Belum ada area yang ditandai. Klik dan seret di atas
+                      halaman PDF untuk menambahkan kotak redaksi.
+                    </p>
+                  ) : (
+                    <ul className="max-h-64 space-y-2 overflow-y-auto pr-1">
+                      {allBoxesFlat.map(({ page, box, index }) => (
+                        <li
+                          key={box.id}
+                          className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/80 px-3 py-2 text-xs"
                         >
-                          <span className="font-semibold">Hal. {page}</span> ·
-                          Kotak #{index}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => removeBox(page, box.id)}
-                          aria-label={`Hapus kotak redaksi halaman ${page} nomor ${index}`}
-                          className="rounded p-1 text-slate-400 hover:bg-rose-500/15 hover:text-rose-400"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
+                          <button
+                            type="button"
+                            onClick={() => setCurrentPage(page)}
+                            className="text-left text-slate-200 hover:text-indigo-300"
+                          >
+                            <span className="font-semibold">Hal. {page}</span> ·
+                            Kotak #{index}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => removeBox(page, box.id)}
+                            aria-label={`Hapus kotak redaksi halaman ${page} nomor ${index}`}
+                            className="rounded p-1 text-slate-400 hover:bg-rose-500/15 hover:text-rose-400"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
               </div>
 
               <div className="space-y-3 border-t border-slate-800 pt-4">
