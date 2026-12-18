@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { PDFDocument } from "pdf-lib";
 import { type ChangeEvent, useRef, useState } from "react";
+import { toast } from "sonner";
 import { OutputRelayBar } from "../components/OutputRelayBar";
 import { PdfDropzone } from "../components/PdfDropzone";
 import type { ActiveDocument } from "../context/ActiveDocumentContext";
@@ -125,10 +126,14 @@ export function ConvertPage() {
       }
 
       setRenderedImages(list);
-    } catch (err) {
-      setPdfToImgError(
-        err instanceof Error ? err.message : "Gagal merender halaman PDF.",
+      toast.success(
+        `${list.length} halaman berhasil diekspor ke ${imgFormat.toUpperCase()}.`,
       );
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Gagal merender halaman PDF.";
+      setPdfToImgError(msg);
+      toast.error(msg);
     } finally {
       setIsRenderingPages(false);
     }
@@ -136,19 +141,28 @@ export function ConvertPage() {
 
   const handleDownloadAllRenderedZip = () => {
     if (!pdfToImgDoc || renderedImages.length === 0) return;
-    const files: Record<string, Uint8Array> = {};
-    const ext = imgFormat === "png" ? "png" : "jpg";
-    for (const item of renderedImages) {
-      const entryName = formatOutputFilename(
-        pdfToImgDoc.name,
-        `hal-${item.page}`,
-        ext,
+    try {
+      const files: Record<string, Uint8Array> = {};
+      const ext = imgFormat === "png" ? "png" : "jpg";
+      for (const item of renderedImages) {
+        const entryName = formatOutputFilename(
+          pdfToImgDoc.name,
+          `hal-${item.page}`,
+          ext,
+        );
+        files[entryName] = item.bytes;
+      }
+      const zipped = zipSync(files);
+      const zipName = formatOutputFilename(pdfToImgDoc.name, "images", "zip");
+      downloadBlob(zipped, zipName, "application/zip");
+      toast.success(
+        `Berhasil mengunduh ${zipName} (${renderedImages.length} gambar).`,
       );
-      files[entryName] = item.bytes;
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Gagal membuat arsip ZIP gambar.",
+      );
     }
-    const zipped = zipSync(files);
-    const zipName = formatOutputFilename(pdfToImgDoc.name, "images", "zip");
-    downloadBlob(zipped, zipName, "application/zip");
   };
 
   const handleImageUpload = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -168,21 +182,30 @@ export function ConvertPage() {
         lower.endsWith(".jpeg");
 
       if (!isPng && !isJpg) {
-        setImgToPdfError(
-          `Format file "${file.name}" tidak didukung. Gunakan PNG atau JPG.`,
-        );
+        const msg = `Format file "${file.name}" tidak didukung. Gunakan PNG atau JPG.`;
+        setImgToPdfError(msg);
+        toast.error(msg);
         continue;
       }
 
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const previewUrl = URL.createObjectURL(file);
-      added.push({
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        name: file.name,
-        type: isPng ? "image/png" : "image/jpeg",
-        bytes,
-        previewUrl,
-      });
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const previewUrl = URL.createObjectURL(file);
+        added.push({
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          name: file.name,
+          type: isPng ? "image/png" : "image/jpeg",
+          bytes,
+          previewUrl,
+        });
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : `Gagal membaca gambar "${file.name}".`;
+        setImgToPdfError(msg);
+        toast.error(msg);
+      }
     }
 
     setUploadedImages((prev) => [...prev, ...added]);
@@ -237,10 +260,14 @@ export function ConvertPage() {
       }
       const saved = await outPdf.save();
       setBuiltPdfBytes(saved);
-    } catch (err) {
-      setImgToPdfError(
-        err instanceof Error ? err.message : "Gagal membuat PDF dari gambar.",
+      toast.success(
+        `Berhasil mengonversi ${uploadedImages.length} gambar menjadi PDF.`,
       );
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Gagal membuat PDF dari gambar.";
+      setImgToPdfError(msg);
+      toast.error(msg);
     } finally {
       setIsBuildingPdf(false);
     }
@@ -257,12 +284,20 @@ export function ConvertPage() {
       const images = await extractEmbeddedImages(buffer);
       setExtractedImages(images);
       setExtractDone(true);
+      if (images.length > 0) {
+        toast.success(`${images.length} gambar tertanam berhasil diekstrak.`);
+      } else {
+        toast.info(
+          "Tidak ada gambar tertanam yang ditemukan pada dokumen PDF ini.",
+        );
+      }
     } catch (err) {
-      setExtractError(
+      const msg =
         err instanceof Error
           ? err.message
-          : "Gagal mengekstrak gambar tertanam.",
-      );
+          : "Gagal mengekstrak gambar tertanam.";
+      setExtractError(msg);
+      toast.error(msg);
     } finally {
       setIsExtracting(false);
     }
@@ -270,17 +305,28 @@ export function ConvertPage() {
 
   const handleDownloadAllExtractedZip = () => {
     if (!extractDoc || extractedImages.length === 0) return;
-    const files: Record<string, Uint8Array> = {};
-    for (const img of extractedImages) {
-      files[`${img.id}.png`] = img.bytes;
+    try {
+      const files: Record<string, Uint8Array> = {};
+      for (const img of extractedImages) {
+        files[`${img.id}.png`] = img.bytes;
+      }
+      const zipped = zipSync(files);
+      const zipName = formatOutputFilename(
+        extractDoc.name,
+        "embedded-images",
+        "zip",
+      );
+      downloadBlob(zipped, zipName, "application/zip");
+      toast.success(
+        `Berhasil mengunduh ${zipName} (${extractedImages.length} gambar tertanam).`,
+      );
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : "Gagal membuat arsip ZIP gambar tertanam.",
+      );
     }
-    const zipped = zipSync(files);
-    const zipName = formatOutputFilename(
-      extractDoc.name,
-      "embedded-images",
-      "zip",
-    );
-    downloadBlob(zipped, zipName, "application/zip");
   };
 
   return (
@@ -458,9 +504,10 @@ export function ConvertPage() {
                         </div>
                         <button
                           type="button"
-                          onClick={() =>
-                            downloadBlob(item.bytes, filename, mime)
-                          }
+                          onClick={() => {
+                            downloadBlob(item.bytes, filename, mime);
+                            toast.success(`Berhasil mengunduh ${filename}`);
+                          }}
                           className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
                         >
                           <Download className="h-3.5 w-3.5" />
@@ -685,9 +732,10 @@ export function ConvertPage() {
                       </div>
                       <button
                         type="button"
-                        onClick={() =>
-                          downloadBlob(img.bytes, `${img.id}.png`, "image/png")
-                        }
+                        onClick={() => {
+                          downloadBlob(img.bytes, `${img.id}.png`, "image/png");
+                          toast.success(`Berhasil mengunduh ${img.id}.png`);
+                        }}
                         className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
                       >
                         <Download className="h-3.5 w-3.5" />

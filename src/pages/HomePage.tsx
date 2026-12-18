@@ -4,8 +4,11 @@ import {
   Lock,
   SlidersHorizontal,
   Wrench,
+  X,
 } from "lucide-react";
 import { useState } from "react";
+import { toast } from "sonner";
+import { useConfirm } from "../components/ConfirmDialog";
 import { PdfDropzone } from "../components/PdfDropzone";
 import { useActiveDocument } from "../context/ActiveDocumentContext";
 import { loadPdfDocument } from "../lib/pdf-worker";
@@ -53,7 +56,9 @@ const QUICK_JUMPS: ReadonlyArray<{ label: string; path: string }> = [
 ];
 
 export function HomePage() {
-  const { activeDoc, setActiveDocument, navigate } = useActiveDocument();
+  const { activeDoc, setActiveDocument, clearActiveDocument, navigate } =
+    useActiveDocument();
+  const { confirm } = useConfirm();
   const [isLoadingFile, setIsLoadingFile] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -82,13 +87,32 @@ export function HomePage() {
         pageCount,
         lastTool: "/",
       });
+      toast.success(`"${file.name}" siap diproses di semua alat.`);
     } catch (err) {
-      setLoadError(
-        err instanceof Error ? err.message : "Gagal membaca file PDF.",
-      );
+      const message =
+        err instanceof Error ? err.message : "Gagal membaca file PDF.";
+      setLoadError(message);
+      toast.error(message);
     } finally {
       setIsLoadingFile(false);
     }
+  };
+
+  const handleRemoveActiveDoc = async () => {
+    if (!activeDoc) {
+      return;
+    }
+    const confirmed = await confirm({
+      title: "Hapus dokumen aktif?",
+      description: `Hapus "${activeDoc.name}" dari sesi aktif? Dokumen di komputer Anda tidak ikut terhapus.`,
+      confirmLabel: "Hapus",
+      tone: "danger",
+    });
+    if (!confirmed) {
+      return;
+    }
+    clearActiveDocument();
+    toast.success("Dokumen aktif dihapus.");
   };
 
   return (
@@ -126,16 +150,27 @@ export function HomePage() {
 
         {activeDoc && (
           <div className="rounded-xl border border-[var(--c-accent)]/30 bg-[var(--c-accent-soft)] p-4">
-            <div className="min-w-0">
-              <p className="text-xs font-medium text-[var(--c-accent-ink)]">
-                Dokumen aktif siap diproses
-              </p>
-              <p className="truncate text-sm font-semibold text-slate-100">
-                {activeDoc.name}
-                {activeDoc.pageCount !== undefined
-                  ? ` (${activeDoc.pageCount} halaman)`
-                  : ""}
-              </p>
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-[var(--c-accent-ink)]">
+                  Dokumen aktif siap diproses
+                </p>
+                <p className="truncate text-sm font-semibold text-slate-100">
+                  {activeDoc.name}
+                  {activeDoc.pageCount !== undefined
+                    ? ` (${activeDoc.pageCount} halaman)`
+                    : ""}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleRemoveActiveDoc()}
+                aria-label="Hapus dokumen aktif"
+                title="Hapus dokumen aktif"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--c-border-strong)] bg-[var(--c-surface)] text-[var(--c-ink-muted)] transition-colors hover:border-[var(--c-err-ink)]/40 hover:bg-[var(--c-err-bg)] hover:text-[var(--c-err-ink)]"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
 
             <div className="mt-3 flex flex-wrap gap-2">

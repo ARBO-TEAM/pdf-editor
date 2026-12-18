@@ -1,4 +1,4 @@
-import { AlertCircle, FileCheck2, UploadCloud } from "lucide-react";
+import { AlertCircle, FileCheck2, UploadCloud, X } from "lucide-react";
 import {
   type ChangeEvent,
   type DragEvent,
@@ -6,11 +6,13 @@ import {
   useRef,
   useState,
 } from "react";
+import { toast } from "sonner";
 import {
   type ActiveDocument,
   useActiveDocument,
 } from "../context/ActiveDocumentContext";
 import { pdfFileSchema } from "../lib/schemas";
+import { useConfirm } from "./ConfirmDialog";
 
 export interface PdfDropzoneProps {
   multiple?: boolean;
@@ -29,7 +31,8 @@ export function PdfDropzone({
   label,
   hint,
 }: PdfDropzoneProps) {
-  const { activeDoc } = useActiveDocument();
+  const { activeDoc, clearActiveDocument } = useActiveDocument();
+  const { confirm } = useConfirm();
   const inputRef = useRef<HTMLInputElement>(null);
   const inputId = useId();
   const [isDragging, setIsDragging] = useState(false);
@@ -51,6 +54,7 @@ export function PdfDropzone({
         const message =
           parsed.error.issues[0]?.message ?? `File "${file.name}" tidak valid.`;
         setErrorMsg(message);
+        toast.error(message);
         return;
       }
       validFiles.push(file);
@@ -101,6 +105,23 @@ export function PdfDropzone({
     onFilesSelected([file]);
   };
 
+  const handleRemoveActiveDoc = async () => {
+    if (!activeDoc) {
+      return;
+    }
+    const confirmed = await confirm({
+      title: "Hapus dokumen aktif?",
+      description: `Hapus "${activeDoc.name}" dari sesi aktif? Dokumen di komputer Anda tidak ikut terhapus.`,
+      confirmLabel: "Hapus",
+      tone: "danger",
+    });
+    if (!confirmed) {
+      return;
+    }
+    clearActiveDocument();
+    toast.success("Dokumen aktif dihapus.");
+  };
+
   return (
     <div className="space-y-3">
       {allowActiveDoc && activeDoc && (
@@ -116,13 +137,24 @@ export function PdfDropzone({
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={handleUseActiveDoc}
-            className="rounded-lg bg-indigo-500 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-indigo-600"
-          >
-            Gunakan dokumen aktif: {activeDoc.name}
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleUseActiveDoc}
+              className="rounded-lg bg-indigo-500 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-indigo-600"
+            >
+              Gunakan dokumen aktif: {activeDoc.name}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleRemoveActiveDoc()}
+              aria-label="Hapus dokumen aktif"
+              title="Hapus dokumen aktif"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--c-border-strong)] bg-[var(--c-surface)] text-[var(--c-ink-muted)] transition-colors hover:border-[var(--c-err-ink)]/40 hover:bg-[var(--c-err-bg)] hover:text-[var(--c-err-ink)]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
       )}
 

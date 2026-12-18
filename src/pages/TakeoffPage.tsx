@@ -29,6 +29,8 @@ import {
   useRef,
   useState,
 } from "react";
+import { toast } from "sonner";
+import { useConfirm } from "../components/ConfirmDialog";
 import { OutputRelayBar } from "../components/OutputRelayBar";
 import { PdfDropzone } from "../components/PdfDropzone";
 import {
@@ -507,6 +509,7 @@ function drawTakeoffOverlay(params: {
 
 export function TakeoffPage() {
   const { activeDoc, setActiveDocument } = useActiveDocument();
+  const { confirm } = useConfirm();
   const [docState, setDocState] = useState<{
     name: string;
     buffer: ArrayBuffer;
@@ -778,7 +781,9 @@ export function TakeoffPage() {
   const applyTwoPointCalibration = useCallback(
     (p1: NormPoint, p2: NormPoint, refPage: number) => {
       if (!calibrationForm.isValid) {
-        setErrorMsg("Periksa panjang acuan kalibrasi terlebih dahulu.");
+        const message = "Periksa panjang acuan kalibrasi terlebih dahulu.";
+        setErrorMsg(message);
+        toast.error(message);
         return false;
       }
       try {
@@ -798,11 +803,13 @@ export function TakeoffPage() {
         });
         setErrorMsg(null);
         setOutputBytes(null);
+        toast.success("Kalibrasi skala 2 titik diterapkan.");
         return true;
       } catch {
-        setErrorMsg(
-          "Pilih dua titik yang berbeda pada gambar untuk kalibrasi skala.",
-        );
+        const message =
+          "Pilih dua titik yang berbeda pada gambar untuk kalibrasi skala.";
+        setErrorMsg(message);
+        toast.error(message);
         return false;
       }
     },
@@ -824,12 +831,14 @@ export function TakeoffPage() {
       });
       setErrorMsg(null);
       setOutputBytes(null);
+      toast.success(`Skala 1:${denominator} diterapkan.`);
     } catch (err) {
-      setErrorMsg(
+      const message =
         err instanceof Error
           ? err.message
-          : "Rasio skala harus bilangan bulat positif.",
-      );
+          : "Rasio skala harus bilangan bulat positif.";
+      setErrorMsg(message);
+      toast.error(message);
     }
   }, []);
 
@@ -1096,10 +1105,23 @@ export function TakeoffPage() {
     }
   };
 
-  const handleClearCurrentPage = () => {
-    const remaining = items.filter((item) => item.page !== currentPage);
-    if (remaining.length !== items.length) {
-      commitItems(remaining);
+  const handleClearCurrentPage = async () => {
+    const pageItems = items.filter((item) => item.page === currentPage);
+    if (pageItems.length > 0) {
+      const confirmed = await confirm({
+        title: `Hapus ${pageItems.length} pengukuran di halaman ${currentPage}?`,
+        description:
+          "Semua pengukuran panjang, luas, dan unit pada halaman ini akan dihapus.",
+        confirmLabel: "Hapus",
+        tone: "danger",
+      });
+      if (!confirmed) {
+        return;
+      }
+      commitItems(items.filter((item) => item.page !== currentPage));
+      setDraftPoints([]);
+      toast.info(`Pengukuran halaman ${currentPage} dihapus.`);
+      return;
     }
     setDraftPoints([]);
   };
@@ -1152,6 +1174,7 @@ export function TakeoffPage() {
     anchor.download = formatOutputFilename(docState.name, "takeoff", "csv");
     anchor.click();
     URL.revokeObjectURL(url);
+    toast.success("Rekap takeoff CSV berhasil diunduh");
   };
 
   const handleBurnPdf = async () => {
@@ -1335,12 +1358,14 @@ export function TakeoffPage() {
 
       const bytes = await pdfDoc.save();
       setOutputBytes(bytes);
+      toast.success("PDF terukur berhasil disimpan.");
     } catch (err) {
-      setErrorMsg(
+      const message =
         err instanceof Error
           ? err.message
-          : "Gagal menyimpan hasil takeoff ke PDF.",
-      );
+          : "Gagal menyimpan hasil takeoff ke PDF.";
+      setErrorMsg(message);
+      toast.error(message);
     } finally {
       setIsSaving(false);
     }
@@ -1901,7 +1926,7 @@ export function TakeoffPage() {
 
               <button
                 type="button"
-                onClick={handleClearCurrentPage}
+                onClick={() => void handleClearCurrentPage()}
                 className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--c-border)] bg-[var(--c-bg)] px-3 py-2 text-xs font-medium text-[var(--c-ink-soft)] hover:border-[var(--c-err-ink)]/40 hover:text-[var(--c-err-ink)]"
               >
                 <Trash2 className="h-3.5 w-3.5" />

@@ -6,6 +6,7 @@ import {
   Eraser,
   Highlighter,
   Loader2,
+  MapPin,
   Pencil,
   Redo2,
   Save,
@@ -24,8 +25,16 @@ import {
   useRef,
   useState,
 } from "react";
-import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
+import {
+  PDFDocument,
+  type PDFFont,
+  type PDFPage,
+  rgb,
+  StandardFonts,
+} from "pdf-lib";
 import type * as pdfjsLib from "pdfjs-dist";
+import { toast } from "sonner";
+import { useConfirm } from "../components/ConfirmDialog";
 import { OutputRelayBar } from "../components/OutputRelayBar";
 import { PdfDropzone } from "../components/PdfDropzone";
 import {
@@ -40,7 +49,17 @@ import { loadPdfDocument, renderPageToCanvas } from "../lib/pdf-worker";
 import { loadSessionDraft, saveSessionDraft } from "../lib/storage";
 
 type EditTool =
-  "text" | "highlight" | "whiteout" | "rect" | "freehand" | "cloud" | "stamp";
+  | "text"
+  | "highlight"
+  | "whiteout"
+  | "rect"
+  | "freehand"
+  | "cloud"
+  | "stamp"
+  | "punch";
+
+type PunchSeverity = "Minor" | "Mayor" | "Kritis";
+type PunchStatus = "Terbuka" | "Diperbaiki";
 
 interface BaseAnnotation {
   id: string;
@@ -91,12 +110,24 @@ interface StampAnnotation extends BaseAnnotation {
   dateText: string;
 }
 
+interface PunchAnnotation extends BaseAnnotation {
+  kind: "punch";
+  number: number;
+  nx: number;
+  ny: number;
+  severity: PunchSeverity;
+  status: PunchStatus;
+  category: string;
+  note: string;
+}
+
 type Annotation =
   | TextAnnotation
   | RectAnnotation
   | FreehandAnnotation
   | CloudAnnotation
-  | StampAnnotation;
+  | StampAnnotation
+  | PunchAnnotation;
 
 interface DraftPreview {
   kind: "highlight" | "whiteout" | "rect" | "cloud" | "freehand";
@@ -119,6 +150,7 @@ const TOOL_OPTIONS: ReadonlyArray<{
   { id: "freehand", label: "Coretan", icon: Pencil },
   { id: "cloud", label: "Awan Revisi", icon: Cloud },
   { id: "stamp", label: "Cap Teknik", icon: Stamp },
+  { id: "punch", label: "Punch List", icon: MapPin },
 ];
 
 const STAMP_TITLE_PT = 13;
@@ -130,6 +162,29 @@ const STAMP_INSET_PT = 3;
 const CLOUD_TAG_FONT_PT = 9;
 const CLOUD_TAG_PAD_X_PT = 5;
 const CLOUD_TAG_HEIGHT_PT = 15;
+const PUNCH_RADIUS_PT = 12;
+
+const PUNCH_SEVERITY_COLORS: Record<PunchSeverity, string> = {
+  Minor: "#2563eb",
+  Mayor: "#ea580c",
+  Kritis: "#ef4444",
+};
+
+const PUNCH_SEVERITIES: ReadonlyArray<PunchSeverity> = [
+  "Minor",
+  "Mayor",
+  "Kritis",
+];
+
+const PUNCH_STATUSES: ReadonlyArray<PunchStatus> = ["Terbuka", "Diperbaiki"];
+
+const PUNCH_CATEGORIES = [
+  "Gompal / Chipping",
+  "Keropos / Honeycomb",
+  "Embed Melenceng",
+  "Grouting Joint",
+  "Lainnya",
+] as const;
 
 const DEFAULT_STAMP_PRESET = ENGINEERING_STAMPS[0] ?? {
   id: "approved",
@@ -187,6 +242,265 @@ function formatStampMetaLine(
     .map((part) => part.trim())
     .filter(Boolean)
     .join(" · ");
+}
+
+function clampPinCenter(
+  value: number,
+  maxSize: number,
+  radius: number,
+): number {
+  if (maxSize <= radius * 2) return maxSize / 2;
+  return Math.min(Math.max(radius, value), maxSize - radius);
+}
+
+function sanitizePdfText(value: string): string {
+  return value
+    .replace(/\u00A0/g, " ")
+    .replace(/[\u2013\u2014]/g, "-")
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/\u2022/g, "-")
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/[^\x20-\x7E\xA1-\xAC\xAE-\xFF]/g, "?");
+}
+
+function wrapPdfText(
+  rawText: string,
+  font: PDFFont,
+  fontSize: number,
+  maxWidth: number,
+): string[] {
+  const clean = sanitizePdfText(rawText).trim();
+  if (!clean) return ["-"];
+
+  const words = clean.split(/\s+/);
+  const lines: string[] = [];
+  let current = "";
+
+  const pushWrappedWord = (word: string) => {
+    let chunk = "";
+    for (const ch of word) {
+      const candidate = chunk + ch;
+      if (chunk && font.widthOfTextAtSize(candidate, fontSize) > maxWidth) {
+        lines.push(chunk);
+        chunk = ch;
+      } else {
+        chunk = candidate;
+      }
+    }
+    if (chunk) {
+      current = chunk;
+    }
+  };
+
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (font.widthOfTextAtSize(candidate, fontSize) <= maxWidth) {
+      current = candidate;
+    } else {
+      if (current) {
+        lines.push(current);
+        current = "";
+      }
+      if (font.widthOfTextAtSize(word, fontSize) <= maxWidth) {
+        current = word;
+      } else {
+        pushWrappedWord(word);
+      }
+    }
+  }
+
+  if (current) {
+    lines.push(current);
+  }
+  return lines.length > 0 ? lines : ["-"];
+}
+
+function appendPunchSummaryPages(
+  pdfDoc: PDFDocument,
+  docName: string,
+  punchItems: PunchAnnotation[],
+  font: PDFFont,
+  fontBold: PDFFont,
+) {
+  const A4_WIDTH = 595.28;
+  const A4_HEIGHT = 841.89;
+  const marginX = 36;
+  const bottomMargin = 42;
+  const tableWidth = A4_WIDTH - marginX * 2;
+  const cellPadX = 6;
+  const cellFontSize = 8.5;
+  const lineHeight = 11;
+  const headerRowH = 22;
+
+  const columns = [
+    { label: "No", width: 34 },
+    { label: "Hal", width: 32 },
+    { label: "Kategori", width: 115 },
+    { label: "Tingkat", width: 56 },
+    { label: "Status", width: 64 },
+    { label: "Catatan", width: tableWidth - 34 - 32 - 115 - 56 - 64 },
+  ] as const;
+
+  const subtitleText = sanitizePdfText(
+    `Dokumen: ${docName} | Tanggal: ${getTodayDateString()} | Total Temuan: ${punchItems.length}`,
+  );
+  const subtitleLines = wrapPdfText(subtitleText, font, 9, tableWidth);
+
+  const startSummaryPage = (
+    isContinuation: boolean,
+  ): {
+    page: PDFPage;
+    cursorY: number;
+  } => {
+    const page = pdfDoc.addPage([A4_WIDTH, A4_HEIGHT]);
+    let y = A4_HEIGHT - 42;
+
+    const title = isContinuation
+      ? "REKAP DAFTAR CACAT / PUNCH LIST PHO (LANJUTAN)"
+      : "REKAP DAFTAR CACAT / PUNCH LIST PHO";
+    page.drawText(title, {
+      x: marginX,
+      y,
+      size: 14,
+      font: fontBold,
+      color: rgb(0.12, 0.16, 0.23),
+    });
+    y -= 16;
+
+    for (const subLine of subtitleLines) {
+      page.drawText(subLine, {
+        x: marginX,
+        y,
+        size: 9,
+        font,
+        color: rgb(0.35, 0.4, 0.48),
+      });
+      y -= 12;
+    }
+
+    y -= 6;
+    const headerBottomY = y - headerRowH;
+    page.drawRectangle({
+      x: marginX,
+      y: headerBottomY,
+      width: tableWidth,
+      height: headerRowH,
+      color: rgb(0.92, 0.94, 0.97),
+      borderColor: rgb(0.76, 0.8, 0.86),
+      borderWidth: 0.75,
+    });
+
+    let colX = marginX;
+    for (const col of columns) {
+      page.drawText(col.label, {
+        x: colX + cellPadX,
+        y: headerBottomY + 7.5,
+        size: 9,
+        font: fontBold,
+        color: rgb(0.12, 0.16, 0.23),
+      });
+      colX += col.width;
+    }
+
+    return { page, cursorY: headerBottomY };
+  };
+
+  let { page, cursorY } = startSummaryPage(false);
+
+  for (let idx = 0; idx < punchItems.length; idx++) {
+    const item = punchItems[idx];
+    if (!item) continue;
+
+    const cellLines: string[][] = [
+      [`#${item.number}`],
+      [`${item.page}`],
+      wrapPdfText(
+        item.category,
+        font,
+        cellFontSize,
+        columns[2].width - cellPadX * 2,
+      ),
+      wrapPdfText(
+        item.severity,
+        fontBold,
+        cellFontSize,
+        columns[3].width - cellPadX * 2,
+      ),
+      wrapPdfText(
+        item.status,
+        font,
+        cellFontSize,
+        columns[4].width - cellPadX * 2,
+      ),
+      wrapPdfText(
+        item.note.trim() || "-",
+        font,
+        cellFontSize,
+        columns[5].width - cellPadX * 2,
+      ),
+    ];
+
+    const maxLines = Math.max(...cellLines.map((lines) => lines.length));
+    const rowH = Math.max(22, maxLines * lineHeight + 10);
+
+    if (cursorY - rowH < bottomMargin) {
+      const next = startSummaryPage(true);
+      page = next.page;
+      cursorY = next.cursorY;
+    }
+
+    const rowBottomY = cursorY - rowH;
+    page.drawRectangle({
+      x: marginX,
+      y: rowBottomY,
+      width: tableWidth,
+      height: rowH,
+      color: idx % 2 === 1 ? rgb(0.98, 0.99, 1) : rgb(1, 1, 1),
+      borderColor: rgb(0.84, 0.87, 0.91),
+      borderWidth: 0.5,
+    });
+
+    const sevHex = PUNCH_SEVERITY_COLORS[item.severity];
+    const sevRgb = hexToRgb01(sevHex);
+
+    let colX = marginX;
+    for (let colIdx = 0; colIdx < columns.length; colIdx++) {
+      const col = columns[colIdx];
+      const lines = cellLines[colIdx] ?? ["-"];
+      if (!col) continue;
+
+      if (colIdx > 0) {
+        page.drawLine({
+          start: { x: colX, y: rowBottomY },
+          end: { x: colX, y: cursorY },
+          thickness: 0.5,
+          color: rgb(0.88, 0.9, 0.94),
+        });
+      }
+
+      const useBold = colIdx === 0 || colIdx === 3;
+      const textColor =
+        colIdx === 3
+          ? rgb(sevRgb.r, sevRgb.g, sevRgb.b)
+          : rgb(0.15, 0.19, 0.25);
+
+      for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
+        const lineText = lines[lineIdx];
+        if (!lineText) continue;
+        page.drawText(lineText, {
+          x: colX + cellPadX,
+          y: cursorY - 13 - lineIdx * lineHeight,
+          size: cellFontSize,
+          font: useBold ? fontBold : font,
+          color: textColor,
+        });
+      }
+      colX += col.width;
+    }
+
+    cursorY = rowBottomY;
+  }
 }
 
 function isFiniteNumber(value: unknown): value is number {
@@ -253,12 +567,27 @@ function isValidAnnotation(value: unknown): value is Annotation {
         typeof item.revision === "string" &&
         typeof item.dateText === "string"
       );
+    case "punch":
+      return (
+        isFiniteNumber(item.number) &&
+        Number.isInteger(item.number) &&
+        item.number >= 1 &&
+        isFiniteNumber(item.nx) &&
+        isFiniteNumber(item.ny) &&
+        (item.severity === "Minor" ||
+          item.severity === "Mayor" ||
+          item.severity === "Kritis") &&
+        (item.status === "Terbuka" || item.status === "Diperbaiki") &&
+        typeof item.category === "string" &&
+        typeof item.note === "string"
+      );
     default:
       return false;
   }
 }
 
 export function EditPage() {
+  const { confirm } = useConfirm();
   const { activeDoc, setActiveDocument } = useActiveDocument();
   const [docState, setDocState] = useState<{
     name: string;
@@ -287,6 +616,13 @@ export function EditPage() {
   const [stampReviewer, setStampReviewer] = useState("QA/QC");
   const [stampRevision, setStampRevision] = useState("Rev 0");
   const [stampDate] = useState(() => getTodayDateString());
+  const [punchSeverity, setPunchSeverity] = useState<PunchSeverity>("Mayor");
+  const [punchStatus, setPunchStatus] = useState<PunchStatus>("Terbuka");
+  const [punchCategory, setPunchCategory] = useState<string>(
+    PUNCH_CATEGORIES[0],
+  );
+  const [punchNote, setPunchNote] = useState("");
+  const [appendPunchSummary, setAppendPunchSummary] = useState(true);
 
   const [history, setHistory] = useState<Annotation[][]>([[]]);
   const [historyIndex, setHistoryIndex] = useState(0);
@@ -296,6 +632,7 @@ export function EditPage() {
   const [isSaving, setIsSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [outputBytes, setOutputBytes] = useState<Uint8Array | null>(null);
+  const [outputPageCount, setOutputPageCount] = useState<number | null>(null);
   const [draftRestored, setDraftRestored] = useState(false);
 
   const baseCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -306,6 +643,9 @@ export function EditPage() {
   const cloudTagId = useId();
   const stampReviewerId = useId();
   const stampRevisionId = useId();
+  const punchCategoryId = useId();
+  const punchNoteId = useId();
+  const punchSummaryId = useId();
 
   const selectedStampPreset = useMemo(
     () =>
@@ -318,6 +658,13 @@ export function EditPage() {
     () => history[historyIndex] ?? [],
     [history, historyIndex],
   );
+  const punchItems = useMemo(
+    () =>
+      annotations
+        .filter((ann): ann is PunchAnnotation => ann.kind === "punch")
+        .sort((a, b) => a.number - b.number),
+    [annotations],
+  );
   const canUndo = historyIndex > 0;
   const canRedo = historyIndex < history.length - 1;
 
@@ -329,6 +676,7 @@ export function EditPage() {
       });
       setHistoryIndex((prev) => prev + 1);
       setOutputBytes(null);
+      setOutputPageCount(null);
     },
     [historyIndex],
   );
@@ -336,11 +684,13 @@ export function EditPage() {
   const handleUndo = useCallback(() => {
     setHistoryIndex((prev) => Math.max(0, prev - 1));
     setOutputBytes(null);
+    setOutputPageCount(null);
   }, []);
 
   const handleRedo = useCallback(() => {
     setHistoryIndex((prev) => Math.min(history.length - 1, prev + 1));
     setOutputBytes(null);
+    setOutputPageCount(null);
   }, [history.length]);
 
   const loadDocumentBuffer = useCallback(
@@ -348,10 +698,12 @@ export function EditPage() {
       name: string,
       buffer: ArrayBuffer,
       restoredAnnotations?: Annotation[],
+      isDraftRestore = false,
     ) => {
       setIsLoading(true);
       setErrorMsg(null);
       setOutputBytes(null);
+      setOutputPageCount(null);
       try {
         const proxy = await loadPdfDocument(buffer);
         setPdfProxy(proxy);
@@ -361,10 +713,24 @@ export function EditPage() {
         const initial = restoredAnnotations ?? [];
         setHistory([initial]);
         setHistoryIndex(0);
+        if (
+          isDraftRestore &&
+          restoredAnnotations &&
+          restoredAnnotations.length > 0
+        ) {
+          toast.info(
+            `Draf "${name}" dipulihkan (${restoredAnnotations.length} anotasi).`,
+          );
+        } else if (!isDraftRestore) {
+          toast.success(
+            `"${name}" berhasil dimuat (${proxy.numPages} halaman).`,
+          );
+        }
       } catch (err) {
-        setErrorMsg(
-          err instanceof Error ? err.message : "Gagal memuat dokumen PDF.",
-        );
+        const message =
+          err instanceof Error ? err.message : "Gagal memuat dokumen PDF.";
+        setErrorMsg(message);
+        toast.error(message);
       } finally {
         setIsLoading(false);
       }
@@ -392,7 +758,7 @@ export function EditPage() {
         if (parsed.length > 0) {
           setDraftRestored(true);
         }
-        void loadDocumentBuffer(draft.filename, draft.buffer, parsed);
+        void loadDocumentBuffer(draft.filename, draft.buffer, parsed, true);
       })
       .catch(() => {});
 
@@ -667,6 +1033,35 @@ export function EditPage() {
           ctx.fillText(metaText, boxX + boxW / 2, boxY + 32 * scaleX);
         }
         ctx.restore();
+        return;
+      }
+
+      if (ann.kind === "punch") {
+        const radius = PUNCH_RADIUS_PT * scaleX;
+        const cx = clampPinCenter(ann.nx * canvas.width, canvas.width, radius);
+        const cy = clampPinCenter(
+          ann.ny * canvas.height,
+          canvas.height,
+          radius,
+        );
+        const label = `#${ann.number}`;
+        const labelFontPx = (ann.number >= 100 ? 7.5 : 9) * scaleX;
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+        ctx.fillStyle = ann.color;
+        ctx.fill();
+        ctx.lineWidth = 2 * scaleX;
+        ctx.strokeStyle = "#ffffff";
+        ctx.stroke();
+
+        ctx.font = `700 ${labelFontPx}px Helvetica, Arial, sans-serif`;
+        ctx.fillStyle = "#ffffff";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(label, cx, cy);
+        ctx.restore();
       }
     };
 
@@ -768,9 +1163,10 @@ export function EditPage() {
     if (tool === "text") {
       const trimmed = textInput.trim();
       if (!trimmed) {
-        setErrorMsg(
-          "Isi teks terlebih dahulu sebelum menempelkannya ke halaman.",
-        );
+        const message =
+          "Isi teks terlebih dahulu sebelum menempelkannya ke halaman.";
+        setErrorMsg(message);
+        toast.error(message);
         return;
       }
       setErrorMsg(null);
@@ -801,6 +1197,29 @@ export function EditPage() {
         reviewer: stampReviewer.trim() || "QA/QC",
         revision: stampRevision.trim() || "Rev 0",
         dateText: stampDate,
+      };
+      commitAnnotations([...annotations, nextAnn]);
+      return;
+    }
+
+    if (tool === "punch") {
+      setErrorMsg(null);
+      const maxNumber = annotations.reduce(
+        (max, ann) => (ann.kind === "punch" ? Math.max(max, ann.number) : max),
+        0,
+      );
+      const nextAnn: PunchAnnotation = {
+        id: createId(),
+        page: currentPage,
+        kind: "punch",
+        number: maxNumber + 1,
+        nx,
+        ny,
+        severity: punchSeverity,
+        status: punchStatus,
+        category: punchCategory,
+        note: punchNote.trim().slice(0, 80),
+        color,
       };
       commitAnnotations([...annotations, nextAnn]);
       return;
@@ -899,17 +1318,31 @@ export function EditPage() {
     setDraftPreview(null);
   };
 
-  const handleClearPage = () => {
-    const remaining = annotations.filter((a) => a.page !== currentPage);
-    if (remaining.length !== annotations.length) {
-      commitAnnotations(remaining);
+  const handleClearPage = async () => {
+    const pageAnnotations = annotations.filter((a) => a.page === currentPage);
+    if (pageAnnotations.length === 0) {
+      toast.info(`Belum ada anotasi di halaman ${currentPage}.`);
+      return;
     }
+
+    const confirmed = await confirm({
+      title: "Hapus anotasi halaman ini?",
+      description: `Semua ${pageAnnotations.length} anotasi pada halaman ${currentPage} akan dihapus dari kanvas.`,
+      confirmLabel: "Hapus",
+      tone: "danger",
+    });
+    if (!confirmed) return;
+
+    const remaining = annotations.filter((a) => a.page !== currentPage);
+    commitAnnotations(remaining);
+    toast.success(`Anotasi halaman ${currentPage} dihapus.`);
   };
 
   const handleBurnPdf = async () => {
     if (!docState) return;
     setIsSaving(true);
     setErrorMsg(null);
+    setOutputPageCount(null);
     try {
       const pdfDoc = await PDFDocument.load(docState.buffer);
       const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
@@ -1097,15 +1530,55 @@ export function EditPage() {
               color: stampColor,
             });
           }
+        } else if (ann.kind === "punch") {
+          const c = hexToRgb01(ann.color);
+          const cx = clampPinCenter(ann.nx * width, width, PUNCH_RADIUS_PT);
+          const cy = clampPinCenter(
+            height - ann.ny * height,
+            height,
+            PUNCH_RADIUS_PT,
+          );
+          const label = `#${ann.number}`;
+          const labelFontPt = ann.number >= 100 ? 7.5 : 9;
+          const labelWidth = fontBold.widthOfTextAtSize(label, labelFontPt);
+
+          page.drawCircle({
+            x: cx,
+            y: cy,
+            size: PUNCH_RADIUS_PT,
+            color: rgb(c.r, c.g, c.b),
+            borderColor: rgb(1, 1, 1),
+            borderWidth: 1.5,
+          });
+          page.drawText(label, {
+            x: cx - labelWidth / 2,
+            y: cy - labelFontPt * 0.35,
+            size: labelFontPt,
+            font: fontBold,
+            color: rgb(1, 1, 1),
+          });
         }
       }
 
+      if (appendPunchSummary && punchItems.length > 0) {
+        appendPunchSummaryPages(
+          pdfDoc,
+          docState.name,
+          punchItems,
+          font,
+          fontBold,
+        );
+      }
+
+      setOutputPageCount(pdfDoc.getPageCount());
       const bytes = await pdfDoc.save();
       setOutputBytes(bytes);
+      toast.success("Anotasi berhasil diterapkan ke PDF");
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Gagal menyimpan anotasi ke PDF.",
-      );
+      const message =
+        err instanceof Error ? err.message : "Gagal menyimpan anotasi ke PDF.";
+      setErrorMsg(message);
+      toast.error(message);
     } finally {
       setIsSaving(false);
     }
@@ -1174,6 +1647,8 @@ export function EditPage() {
                           setColor("#ef4444");
                         } else if (item.id === "stamp") {
                           setColor(selectedStampPreset.colorHex);
+                        } else if (item.id === "punch") {
+                          setColor(PUNCH_SEVERITY_COLORS[punchSeverity]);
                         }
                       }}
                       className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium transition-colors ${
@@ -1320,6 +1795,133 @@ export function EditPage() {
               </div>
             )}
 
+            {tool === "punch" && (
+              <div className="space-y-3">
+                <div className="space-y-1.5">
+                  <p className="text-xs font-medium text-slate-300">
+                    Tingkat Temuan
+                  </p>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {PUNCH_SEVERITIES.map((sev) => {
+                      const active = punchSeverity === sev;
+                      return (
+                        <button
+                          key={sev}
+                          type="button"
+                          onClick={() => {
+                            setPunchSeverity(sev);
+                            setColor(PUNCH_SEVERITY_COLORS[sev]);
+                          }}
+                          className={`flex items-center justify-center gap-1.5 rounded-xl border px-2 py-2 text-xs font-semibold transition-colors ${
+                            active
+                              ? "border-indigo-500 bg-indigo-500/20 text-slate-100"
+                              : "border-slate-700/80 bg-slate-800/60 text-slate-300 hover:border-slate-600"
+                          }`}
+                        >
+                          <span
+                            className="h-2 w-2 shrink-0 rounded-full"
+                            style={{
+                              backgroundColor: PUNCH_SEVERITY_COLORS[sev],
+                            }}
+                          />
+                          <span>{sev}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <p className="text-xs font-medium text-slate-300">
+                    Status Temuan
+                  </p>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {PUNCH_STATUSES.map((status) => {
+                      const active = punchStatus === status;
+                      return (
+                        <button
+                          key={status}
+                          type="button"
+                          onClick={() => setPunchStatus(status)}
+                          className={`rounded-xl border px-3 py-2 text-xs font-medium transition-colors ${
+                            active
+                              ? "border-indigo-500 bg-indigo-500/20 text-indigo-200"
+                              : "border-slate-700/80 bg-slate-800/60 text-slate-300 hover:border-slate-600"
+                          }`}
+                        >
+                          {status}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor={punchCategoryId}
+                    className="block text-xs font-medium text-slate-300"
+                  >
+                    Kategori Temuan
+                  </label>
+                  <select
+                    id={punchCategoryId}
+                    value={punchCategory}
+                    onChange={(e) => setPunchCategory(e.target.value)}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 focus:border-indigo-500 focus:outline-none"
+                  >
+                    {PUNCH_CATEGORIES.map((category) => (
+                      <option key={category} value={category}>
+                        {category}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor={punchNoteId}
+                    className="block text-xs font-medium text-slate-300"
+                  >
+                    Catatan temuan (maks. 80 karakter)
+                  </label>
+                  <input
+                    id={punchNoteId}
+                    type="text"
+                    maxLength={80}
+                    value={punchNote}
+                    onChange={(e) => setPunchNote(e.target.value.slice(0, 80))}
+                    placeholder="Contoh: Kolom K2 retak rambut"
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 focus:border-indigo-500 focus:outline-none"
+                  />
+                </div>
+
+                <label
+                  htmlFor={punchSummaryId}
+                  className="flex cursor-pointer items-start gap-2 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs text-slate-300"
+                >
+                  <input
+                    id={punchSummaryId}
+                    type="checkbox"
+                    checked={appendPunchSummary}
+                    onChange={(e) => setAppendPunchSummary(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-slate-600 accent-indigo-500"
+                  />
+                  <span>
+                    Tambahkan halaman Rekap Punch List PHO saat simpan
+                  </span>
+                </label>
+
+                <div className="rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-[11px] text-slate-400">
+                  <p className="font-medium text-slate-200">
+                    Total temuan Punch List: {punchItems.length}
+                  </p>
+                  <p className="mt-1">
+                    Klik pada halaman untuk menempatkan pin cacat berikutnya.
+                  </p>
+                </div>
+              </div>
+            )}
+
             {(tool === "rect" || tool === "freehand" || tool === "cloud") && (
               <div className="space-y-2">
                 <label
@@ -1387,7 +1989,7 @@ export function EditPage() {
 
             <button
               type="button"
-              onClick={handleClearPage}
+              onClick={() => void handleClearPage()}
               className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-700/80 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-300 hover:border-rose-500/40 hover:text-rose-300"
             >
               <Trash2 className="h-3.5 w-3.5" />
@@ -1396,7 +1998,7 @@ export function EditPage() {
 
             <button
               type="button"
-              onClick={handleBurnPdf}
+              onClick={() => void handleBurnPdf()}
               disabled={isSaving}
               className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-500 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-600 disabled:opacity-50"
             >
@@ -1465,7 +2067,7 @@ export function EditPage() {
           outputBytes={outputBytes}
           sourceName={docState.name}
           defaultSuffix="edited"
-          pageCount={numPages}
+          pageCount={outputPageCount ?? numPages}
           currentTool="/edit"
         />
       )}

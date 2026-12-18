@@ -13,6 +13,8 @@ import {
 import { PDFDocument } from "pdf-lib";
 import type * as pdfjsLib from "pdfjs-dist";
 import { type PointerEvent, useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
+import { useConfirm } from "../components/ConfirmDialog";
 import { OutputRelayBar } from "../components/OutputRelayBar";
 import { PdfDropzone } from "../components/PdfDropzone";
 import type { ActiveDocument } from "../context/ActiveDocumentContext";
@@ -113,6 +115,7 @@ async function canvasToPngBytes(
 }
 
 export function RedactPage() {
+  const { confirm } = useConfirm();
   const [sourceDoc, setSourceDoc] = useState<{
     name: string;
     buffer: ArrayBuffer;
@@ -162,9 +165,10 @@ export function RedactPage() {
       setPdfProxy(proxy);
       setSourceDoc({ name, buffer, pageCount: proxy.numPages });
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Gagal memuat dokumen PDF.",
-      );
+      const message =
+        err instanceof Error ? err.message : "Gagal memuat dokumen PDF.";
+      setErrorMsg(message);
+      toast.error(message);
       setPdfProxy(null);
       setSourceDoc(null);
     } finally {
@@ -290,13 +294,23 @@ export function RedactPage() {
     setOutputBytes(null);
   };
 
-  const clearCurrentPageBoxes = () => {
+  const clearCurrentPageBoxes = async () => {
+    if (currentBoxes.length === 0) return;
+    const confirmed = await confirm({
+      title: `Bersihkan ${currentBoxes.length} kotak redaksi di halaman ${currentPage}?`,
+      description:
+        "Semua area yang ditandai pada halaman ini akan dihapus sebelum redaksi diterapkan.",
+      confirmLabel: "Bersihkan",
+      tone: "danger",
+    });
+    if (!confirmed) return;
     setBoxesByPage((prev) => {
       const next = { ...prev };
       delete next[currentPage];
       return next;
     });
     setOutputBytes(null);
+    toast.info(`Kotak redaksi halaman ${currentPage} dibersihkan.`);
   };
 
   const runPiiScan = async (mode: PiiScanMode) => {
@@ -394,12 +408,25 @@ export function RedactPage() {
         setOutputBytes(null);
       }
 
+      const addedBoxCount = Object.values(newBoxesByPage).reduce(
+        (sum, list) => sum + list.length,
+        0,
+      );
+
       setDetectedPii(foundItems);
       setHasScannedPii(true);
+      if (addedBoxCount > 0) {
+        toast.success(`Menandai ${addedBoxCount} area sensitif`);
+      } else if (foundItems.length > 0) {
+        toast.info(`Ditemukan ${foundItems.length} item PII.`);
+      } else {
+        toast.info("Tidak ada data sensitif yang terdeteksi.");
+      }
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Gagal memindai PII pada dokumen.",
-      );
+      const message =
+        err instanceof Error ? err.message : "Gagal memindai PII pada dokumen.";
+      setErrorMsg(message);
+      toast.error(message);
     } finally {
       setIsScanningPii(false);
       setPiiStatus("");
@@ -458,12 +485,14 @@ export function RedactPage() {
 
       const saved = await outPdf.save();
       setOutputBytes(saved);
+      toast.success("Redaksi permanen berhasil diterapkan");
     } catch (err) {
-      setErrorMsg(
+      const message =
         err instanceof Error
           ? err.message
-          : "Gagal menerapkan redaksi permanen.",
-      );
+          : "Gagal menerapkan redaksi permanen.";
+      setErrorMsg(message);
+      toast.error(message);
     } finally {
       setIsApplying(false);
     }
@@ -559,7 +588,7 @@ export function RedactPage() {
                 {currentBoxes.length > 0 && (
                   <button
                     type="button"
-                    onClick={clearCurrentPageBoxes}
+                    onClick={() => void clearCurrentPageBoxes()}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-300 hover:border-rose-500/40 hover:text-rose-300"
                   >
                     <Eraser className="h-3.5 w-3.5" />

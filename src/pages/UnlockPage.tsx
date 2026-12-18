@@ -1,5 +1,6 @@
 import { AlertCircle, Eye, EyeOff, Loader2, Unlock } from "lucide-react";
 import { useId, useState } from "react";
+import { toast } from "sonner";
 import { OutputRelayBar } from "../components/OutputRelayBar";
 import { PdfDropzone } from "../components/PdfDropzone";
 import type { ActiveDocument } from "../context/ActiveDocumentContext";
@@ -56,22 +57,18 @@ export function UnlockPage() {
         setProgress(Math.round(p * 100)),
       );
       setOutputBytes(result);
+      toast.success("Kunci kata sandi PDF berhasil dibuka.");
     } catch (err) {
       const raw = err instanceof Error ? err.message : "";
       const lower = raw.toLowerCase();
-      if (
+      const message =
         lower.includes("password") ||
         lower.includes("decrypt") ||
         lower.includes("invalid")
-      ) {
-        setErrorMsg(
-          "Kata sandi salah atau tidak cocok dengan dokumen PDF ini.",
-        );
-      } else {
-        setErrorMsg(
-          raw || "Gagal mendekripsi dokumen PDF. Pastikan kata sandi benar.",
-        );
-      }
+          ? "Kata sandi salah atau tidak cocok dengan dokumen PDF ini."
+          : raw || "Gagal mendekripsi dokumen PDF. Pastikan kata sandi benar.";
+      setErrorMsg(message);
+      toast.error(message);
     } finally {
       setIsProcessing(false);
     }

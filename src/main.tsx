@@ -2,6 +2,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { ConfirmProvider } from "./components/ConfirmDialog";
 import { ActiveDocumentProvider } from "./context/ActiveDocumentContext";
 import "./index.css";
 
@@ -21,8 +22,10 @@ if (!rootElement) {
 
 createRoot(rootElement).render(
   <StrictMode>
-    <ActiveDocumentProvider>
-      <App />
-    </ActiveDocumentProvider>
+    <ConfirmProvider>
+      <ActiveDocumentProvider>
+        <App />
+      </ActiveDocumentProvider>
+    </ConfirmProvider>
   </StrictMode>,
 );

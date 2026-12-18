@@ -15,6 +15,7 @@ import {
 import { PDFDocument } from "pdf-lib";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { OutputRelayBar } from "../components/OutputRelayBar";
 import { PdfDropzone } from "../components/PdfDropzone";
 import { semanticSearchPages } from "../lib/ai-lazy";
@@ -236,9 +237,10 @@ export function ComparePage() {
       setMatchMessage(null);
       setOverlayPdfBytes(null);
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : `Gagal memuat dokumen ${side}.`,
-      );
+      const message =
+        err instanceof Error ? err.message : `Gagal memuat dokumen ${side}.`;
+      setErrorMsg(message);
+      toast.error(message);
     } finally {
       setIsLoading(false);
     }
@@ -464,13 +466,15 @@ export function ComparePage() {
       const savedBytes = await pdfDoc.save();
       if (ticket !== exportTicketRef.current) return;
       setOverlayPdfBytes(savedBytes);
+      toast.success("PDF overlay perbandingan siap diunduh.");
     } catch (err) {
       if (ticket === exportTicketRef.current) {
-        setErrorMsg(
+        const message =
           err instanceof Error
             ? err.message
-            : "Gagal mengekspor PDF overlay perbandingan.",
-        );
+            : "Gagal mengekspor PDF overlay perbandingan.";
+        setErrorMsg(message);
+        toast.error(message);
       }
     } finally {
       if (ticket === exportTicketRef.current) {
@@ -504,9 +508,9 @@ export function ComparePage() {
       if (ticket !== alignTicketRef.current) return;
 
       if (!textA.trim()) {
-        setMatchMessage(
-          `Halaman ${pageA} Dokumen A tidak memiliki teks yang dapat diekstrak.`,
-        );
+        const message = `Halaman ${pageA} Dokumen A tidak memiliki teks yang dapat diekstrak.`;
+        setMatchMessage(message);
+        toast.info(message);
         return;
       }
 
@@ -529,23 +533,25 @@ export function ComparePage() {
 
       const bestMatch = ranked[0];
       if (!bestMatch) {
-        setMatchMessage(
-          "Tidak ditemukan teks yang cocok pada Dokumen B untuk dicocokkan.",
-        );
+        const message =
+          "Tidak ditemukan teks yang cocok pada Dokumen B untuk dicocokkan.";
+        setMatchMessage(message);
+        toast.info(message);
         return;
       }
 
       setPageB(bestMatch.page);
-      setMatchBadge(
-        `Cocok dengan Hal. ${bestMatch.page} (${Math.round(bestMatch.score * 100)}%)`,
-      );
+      const badgeText = `Cocok dengan Hal. ${bestMatch.page} (${Math.round(bestMatch.score * 100)}%)`;
+      setMatchBadge(badgeText);
+      toast.success(badgeText);
     } catch (err) {
       if (ticket === alignTicketRef.current) {
-        setMatchMessage(
+        const message =
           err instanceof Error
             ? err.message
-            : "Gagal mencocokkan halaman dengan AI.",
-        );
+            : "Gagal mencocokkan halaman dengan AI.";
+        setMatchMessage(message);
+        toast.error(message);
       }
     } finally {
       if (ticket === alignTicketRef.current) {
@@ -915,6 +921,7 @@ export function ComparePage() {
                 onClick={() => {
                   setOffsetX(0);
                   setOffsetY(0);
+                  toast.info("Posisi overlay direset.");
                 }}
                 disabled={offsetX === 0 && offsetY === 0}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs font-medium text-slate-200 transition-colors hover:border-slate-500 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"

@@ -1,5 +1,6 @@
 import { ArrowRight, CheckCircle2, Download } from "lucide-react";
 import { useEffect, useId, useMemo } from "react";
+import { toast } from "sonner";
 import { z } from "zod";
 import { useActiveDocument } from "../context/ActiveDocumentContext";
 import { useZodForm } from "../hooks/useZodForm";
@@ -92,6 +93,7 @@ export function OutputRelayBar({
     anchor.download = values.filename;
     anchor.click();
     URL.revokeObjectURL(url);
+    toast.success(`Berhasil mengunduh ${values.filename}`);
   };
 
   const handleRelay = (targetPath: string) => {
@@ -106,6 +108,7 @@ export function OutputRelayBar({
       lastTool: currentTool,
     });
     navigate(targetPath);
+    toast.info(`${values.filename} diteruskan ke alat berikutnya.`);
   };
 
   const sizeKb = Math.max(1, Math.round(outputBytes.byteLength / 1024));

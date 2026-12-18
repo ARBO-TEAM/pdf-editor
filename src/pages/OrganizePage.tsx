@@ -4,12 +4,15 @@ import {
   Check,
   FileUp,
   Loader2,
+  RotateCcw,
   RotateCw,
   Trash2,
 } from "lucide-react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { degrees, PDFDocument } from "pdf-lib";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
+import { useConfirm } from "../components/ConfirmDialog";
 import { OutputRelayBar } from "../components/OutputRelayBar";
 import { PdfDropzone } from "../components/PdfDropzone";
 import { loadPdfDocument, renderPageToCanvas } from "../lib/pdf-worker";
@@ -28,8 +31,11 @@ interface LoadedOrganizeDoc {
 }
 
 export function OrganizePage() {
+  const { confirm } = useConfirm();
   const [doc, setDoc] = useState<LoadedOrganizeDoc | null>(null);
+  const [initialCards, setInitialCards] = useState<PageCard[]>([]);
   const [cards, setCards] = useState<PageCard[]>([]);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [isLoading, setIsLoading] = useState(false);
   const [isApplying, setIsApplying] = useState(false);
   const [outputBytes, setOutputBytes] = useState<Uint8Array | null>(null);
@@ -42,10 +48,23 @@ export function OrganizePage() {
     };
   }, []);
 
+  const hasEdits = useMemo(() => {
+    if (!doc) {
+      return false;
+    }
+    if (cards.length !== initialCards.length) {
+      return true;
+    }
+    return cards.some(
+      (card, idx) => card.originalIndex !== idx || card.rotationDelta !== 0,
+    );
+  }, [doc, cards, initialCards.length]);
+
   const loadFromBuffer = async (name: string, buffer: ArrayBuffer) => {
     setIsLoading(true);
     setErrorMsg(null);
     setOutputBytes(null);
+    setSelectedIds(new Set());
     try {
       const proxy = await loadPdfDocument(buffer);
       if (proxyRef.current) {
@@ -66,11 +85,14 @@ export function OrganizePage() {
       }
 
       setDoc({ name, buffer, totalPages: proxy.numPages });
+      setInitialCards(generated);
       setCards(generated);
+      toast.success(`"${name}" dimuat (${proxy.numPages} halaman).`);
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Gagal memuat halaman PDF.",
-      );
+      const message =
+        err instanceof Error ? err.message : "Gagal memuat halaman PDF.";
+      setErrorMsg(message);
+      toast.error(message);
     } finally {
       setIsLoading(false);
     }
@@ -112,6 +134,93 @@ export function OrganizePage() {
     }
     setOutputBytes(null);
     setCards((prev) => prev.filter((card) => card.id !== id));
+    setSelectedIds((prev) => {
+      if (!prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+    toast.info("Halaman dihapus dari susunan.");
+  };
+
+  const toggleSelectCard = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const handleDeleteSelected = async () => {
+    if (selectedIds.size === 0) {
+      return;
+    }
+    const remaining = cards.length - selectedIds.size;
+    if (remaining < 1) {
+      toast.error("Minimal harus menyisakan 1 halaman di dokumen.");
+      return;
+    }
+    if (selectedIds.size > 1) {
+      const confirmed = await confirm({
+        title: "Hapus halaman terpilih?",
+        description: `Hapus ${selectedIds.size} halaman yang dipilih dari dokumen? Anda masih dapat mereset perubahan sebelum menyimpan.`,
+        confirmLabel: "Hapus Halaman",
+        tone: "danger",
+      });
+      if (!confirmed) {
+        return;
+      }
+    }
+    const count = selectedIds.size;
+    setOutputBytes(null);
+    setCards((prev) => prev.filter((card) => !selectedIds.has(card.id)));
+    setSelectedIds(new Set());
+    toast.info(`${count} halaman dihapus dari susunan.`);
+  };
+
+  const handleResetEdits = async () => {
+    if (!hasEdits) {
+      return;
+    }
+    const confirmed = await confirm({
+      title: "Reset perubahan halaman?",
+      description:
+        "Kembalikan semua urutan, rotasi, dan halaman yang dihapus ke kondisi awal?",
+      confirmLabel: "Reset",
+      tone: "danger",
+    });
+    if (!confirmed) {
+      return;
+    }
+    setCards(initialCards.map((c) => ({ ...c, rotationDelta: 0 })));
+    setSelectedIds(new Set());
+    setOutputBytes(null);
+    toast.info("Perubahan halaman direset ke kondisi awal.");
+  };
+
+  const handleReplaceDoc = async () => {
+    if (hasEdits) {
+      const confirmed = await confirm({
+        title: "Ganti dokumen PDF?",
+        description:
+          "Anda memiliki perubahan halaman yang belum disimpan. Yakin ingin mengganti PDF?",
+        confirmLabel: "Ganti PDF",
+        tone: "danger",
+      });
+      if (!confirmed) {
+        return;
+      }
+    }
+    setDoc(null);
+    setInitialCards([]);
+    setCards([]);
+    setSelectedIds(new Set());
+    setOutputBytes(null);
+    setErrorMsg(null);
   };
 
   const handleApply = async () => {
@@ -143,12 +252,14 @@ export function OrganizePage() {
 
       const bytes = await outDoc.save();
       setOutputBytes(bytes);
+      toast.success("Urutan halaman berhasil disimpan.");
     } catch (err) {
-      setErrorMsg(
+      const message =
         err instanceof Error
           ? err.message
-          : "Gagal menerapkan perubahan halaman.",
-      );
+          : "Gagal menerapkan perubahan halaman.";
+      setErrorMsg(message);
+      toast.error(message);
     } finally {
       setIsApplying(false);
     }
@@ -188,14 +299,30 @@ export function OrganizePage() {
                 {cards.length} halaman aktif (asal {doc.totalPages} halaman)
               </p>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {selectedIds.size > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void handleDeleteSelected()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-300 hover:bg-rose-500/20"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Hapus Terpilih ({selectedIds.size})</span>
+                </button>
+              )}
+              {hasEdits && (
+                <button
+                  type="button"
+                  onClick={() => void handleResetEdits()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Reset Perubahan</span>
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => {
-                  setDoc(null);
-                  setCards([]);
-                  setOutputBytes(null);
-                }}
+                onClick={() => void handleReplaceDoc()}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700"
               >
                 <FileUp className="h-3.5 w-3.5" />
@@ -220,74 +347,90 @@ export function OrganizePage() {
           </div>
 
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-            {cards.map((card, idx) => (
-              <div
-                key={card.id}
-                className="flex flex-col justify-between rounded-2xl border border-slate-800/80 bg-slate-900/70 p-3"
-              >
-                <div className="mb-2 flex items-center justify-between text-xs">
-                  <span className="font-semibold text-slate-200">
-                    Hal {idx + 1}
-                  </span>
-                  <span className="text-slate-400">
-                    Asal #{card.originalIndex + 1}
-                    {card.rotationDelta > 0 ? ` · ${card.rotationDelta}°` : ""}
-                  </span>
-                </div>
-
-                <div className="flex aspect-[3/4] items-center justify-center overflow-hidden rounded-xl border border-slate-800 bg-slate-950 p-2">
-                  <img
-                    src={card.thumbUrl}
-                    alt={`Thumbnail halaman ${idx + 1}`}
-                    style={{ transform: `rotate(${card.rotationDelta}deg)` }}
-                    className="max-h-full max-w-full rounded object-contain transition-transform duration-200"
-                  />
-                </div>
-
-                <div className="mt-3 flex items-center justify-between gap-1">
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      aria-label={`Geser halaman ${idx + 1} ke kiri`}
-                      onClick={() => moveCard(idx, -1)}
-                      disabled={idx === 0}
-                      className="rounded-lg border border-slate-800 bg-slate-950 p-1.5 text-slate-300 hover:bg-slate-800 disabled:opacity-35"
-                    >
-                      <ArrowLeft className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Geser halaman ${idx + 1} ke kanan`}
-                      onClick={() => moveCard(idx, 1)}
-                      disabled={idx === cards.length - 1}
-                      className="rounded-lg border border-slate-800 bg-slate-950 p-1.5 text-slate-300 hover:bg-slate-800 disabled:opacity-35"
-                    >
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </button>
+            {cards.map((card, idx) => {
+              const isSelected = selectedIds.has(card.id);
+              return (
+                <div
+                  key={card.id}
+                  className={`flex flex-col justify-between rounded-2xl border p-3 transition-colors ${
+                    isSelected
+                      ? "border-indigo-500 bg-indigo-500/10"
+                      : "border-slate-800/80 bg-slate-900/70"
+                  }`}
+                >
+                  <div className="mb-2 flex items-center justify-between text-xs">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-slate-200">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleSelectCard(card.id)}
+                        aria-label={`Pilih halaman ${idx + 1}`}
+                        className="h-3.5 w-3.5 rounded border-slate-700 accent-indigo-500"
+                      />
+                      <span>Hal {idx + 1}</span>
+                    </label>
+                    <span className="text-slate-400">
+                      Asal #{card.originalIndex + 1}
+                      {card.rotationDelta > 0
+                        ? ` · ${card.rotationDelta}°`
+                        : ""}
+                    </span>
                   </div>
 
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      aria-label={`Putar halaman ${idx + 1} 90 derajat`}
-                      onClick={() => rotateCard(card.id)}
-                      className="rounded-lg border border-slate-800 bg-slate-950 p-1.5 text-indigo-300 hover:bg-slate-800"
-                    >
-                      <RotateCw className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Hapus halaman ${idx + 1}`}
-                      onClick={() => deleteCard(card.id)}
-                      disabled={cards.length <= 1}
-                      className="rounded-lg border border-slate-800 bg-slate-950 p-1.5 text-slate-400 hover:border-rose-500/40 hover:text-rose-300 disabled:opacity-35"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                  <div className="flex aspect-[3/4] items-center justify-center overflow-hidden rounded-xl border border-slate-800 bg-slate-950 p-2">
+                    <img
+                      src={card.thumbUrl}
+                      alt={`Thumbnail halaman ${idx + 1}`}
+                      style={{ transform: `rotate(${card.rotationDelta}deg)` }}
+                      className="max-h-full max-w-full rounded object-contain transition-transform duration-200"
+                    />
+                  </div>
+
+                  <div className="mt-3 flex items-center justify-between gap-1">
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        aria-label={`Geser halaman ${idx + 1} ke kiri`}
+                        onClick={() => moveCard(idx, -1)}
+                        disabled={idx === 0}
+                        className="rounded-lg border border-slate-800 bg-slate-950 p-1.5 text-slate-300 hover:bg-slate-800 disabled:opacity-35"
+                      >
+                        <ArrowLeft className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Geser halaman ${idx + 1} ke kanan`}
+                        onClick={() => moveCard(idx, 1)}
+                        disabled={idx === cards.length - 1}
+                        className="rounded-lg border border-slate-800 bg-slate-950 p-1.5 text-slate-300 hover:bg-slate-800 disabled:opacity-35"
+                      >
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        aria-label={`Putar halaman ${idx + 1} 90 derajat`}
+                        onClick={() => rotateCard(card.id)}
+                        className="rounded-lg border border-slate-800 bg-slate-950 p-1.5 text-indigo-300 hover:bg-slate-800"
+                      >
+                        <RotateCw className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Hapus halaman ${idx + 1}`}
+                        onClick={() => deleteCard(card.id)}
+                        disabled={cards.length <= 1}
+                        className="rounded-lg border border-slate-800 bg-slate-950 p-1.5 text-slate-400 hover:border-rose-500/40 hover:text-rose-300 disabled:opacity-35"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}

@@ -1,6 +1,7 @@
 import { AlertCircle, Check, Loader2, Stamp } from "lucide-react";
 import { useId, useState } from "react";
 import { degrees, PDFDocument, rgb, StandardFonts } from "pdf-lib";
+import { toast } from "sonner";
 import { OutputRelayBar } from "../components/OutputRelayBar";
 import { PdfDropzone } from "../components/PdfDropzone";
 import {
@@ -53,6 +54,20 @@ const WATERMARK_PRESETS: ReadonlyArray<{
     rotation: 45,
     colorHex: "#334155",
   },
+  {
+    label: "DOKUMEN PENAWARAN",
+    text: "DOKUMEN PENAWARAN",
+    opacity: 0.2,
+    rotation: 40,
+    colorHex: "#1d4ed8",
+  },
+  {
+    label: "AS-BUILT DRAWING",
+    text: "AS-BUILT DRAWING",
+    opacity: 0.2,
+    rotation: 35,
+    colorHex: "#0f766e",
+  },
 ];
 
 export function WatermarkPage() {
@@ -99,11 +114,14 @@ export function WatermarkPage() {
     setOutputBytes(null);
     try {
       const pdfDoc = await PDFDocument.load(buffer);
-      setDocState({ name, buffer, pageCount: pdfDoc.getPageCount() });
+      const pageCount = pdfDoc.getPageCount();
+      setDocState({ name, buffer, pageCount });
+      toast.success(`"${name}" berhasil dimuat (${pageCount} halaman).`);
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Gagal memuat file PDF.",
-      );
+      const message =
+        err instanceof Error ? err.message : "Gagal memuat file PDF.";
+      setErrorMsg(message);
+      toast.error(message);
     }
   };
 
@@ -155,10 +173,12 @@ export function WatermarkPage() {
 
       const saved = await pdfDoc.save();
       setOutputBytes(saved);
+      toast.success("Watermark berhasil diterapkan ke PDF.");
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Gagal menambahkan watermark.",
-      );
+      const message =
+        err instanceof Error ? err.message : "Gagal menambahkan watermark.";
+      setErrorMsg(message);
+      toast.error(message);
     } finally {
       setIsProcessing(false);
     }

@@ -1,15 +1,27 @@
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowDownRight,
+  CheckCircle2,
   FileArchive,
   Loader2,
+  Scissors,
 } from "lucide-react";
 import { PDFDocument } from "pdf-lib";
 import { useState } from "react";
+import { toast } from "sonner";
 import { OutputRelayBar } from "../components/OutputRelayBar";
 import { PdfDropzone } from "../components/PdfDropzone";
-import type { ActiveDocument } from "../context/ActiveDocumentContext";
+import {
+  type ActiveDocument,
+  useActiveDocument,
+} from "../context/ActiveDocumentContext";
 import { useZodForm } from "../hooks/useZodForm";
+import {
+  checkLpseSizeCompliance,
+  formatFileSizeMb,
+  LPSE_LIMITS_MB,
+} from "../lib/indonesian-standards";
 import { compressPdfWithQpdf } from "../lib/qpdf-lazy";
 import { compressSchema } from "../lib/schemas";
 
@@ -26,10 +38,12 @@ const QPDF_LEVEL_MAP = {
 } as const;
 
 export function CompressPage() {
+  const { navigate, setActiveDocument } = useActiveDocument();
   const [sourceDoc, setSourceDoc] = useState<{
     name: string;
     buffer: ArrayBuffer;
   } | null>(null);
+  const [lpseLimitMb, setLpseLimitMb] = useState<number>(LPSE_LIMITS_MB.strict);
   const [isProcessing, setIsProcessing] = useState(false);
   const [progress, setProgress] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -43,10 +57,17 @@ export function CompressPage() {
   const handleFilesSelected = async (files: File[]) => {
     const file = files[0];
     if (!file) return;
-    const buffer = await file.arrayBuffer();
-    setSourceDoc({ name: file.name, buffer });
-    setOutputBytes(null);
-    setErrorMsg(null);
+    try {
+      const buffer = await file.arrayBuffer();
+      setSourceDoc({ name: file.name, buffer });
+      setOutputBytes(null);
+      setErrorMsg(null);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Gagal membaca file PDF.";
+      setErrorMsg(msg);
+      toast.error(msg);
+    }
   };
 
   const handleUseActiveDoc = (doc: ActiveDocument) => {
@@ -80,10 +101,36 @@ export function CompressPage() {
         setProgress(100);
       }
       setOutputBytes(result);
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Gagal mengompres dokumen PDF.",
+
+      const beforeMb = formatFileSizeMb(sourceDoc.buffer.byteLength);
+      const afterMb = formatFileSizeMb(result.byteLength);
+      const saved = sourceDoc.buffer.byteLength - result.byteLength;
+      const pct =
+        sourceDoc.buffer.byteLength > 0
+          ? Math.max(
+              0,
+              Math.round((saved / sourceDoc.buffer.byteLength) * 1000) / 10,
+            )
+          : 0;
+      const compliance = checkLpseSizeCompliance(
+        result.byteLength,
+        lpseLimitMb,
       );
+
+      if (compliance.passed) {
+        toast.success(
+          `Kompresi selesai: ${beforeMb} -> ${afterMb} (hemat ${pct}%). Lolos batas LPSE <= ${lpseLimitMb} MB.`,
+        );
+      } else {
+        toast.warning(
+          `Kompresi selesai: ${beforeMb} -> ${afterMb} (hemat ${pct}%), masih melebihi batas LPSE ${lpseLimitMb} MB.`,
+        );
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Gagal mengompres dokumen PDF.";
+      setErrorMsg(msg);
+      toast.error(msg);
     } finally {
       setIsProcessing(false);
     }
@@ -94,6 +141,9 @@ export function CompressPage() {
   const savedBytes = originalSize - compressedSize;
   const reductionPct =
     originalSize > 0 ? Math.round((savedBytes / originalSize) * 1000) / 10 : 0;
+  const lpseCompliance = outputBytes
+    ? checkLpseSizeCompliance(compressedSize, lpseLimitMb)
+    : null;
 
   return (
     <div className="space-y-6">
@@ -190,6 +240,46 @@ export function CompressPage() {
               </div>
             </div>
 
+            <div>
+              <p className="mb-2 text-xs font-medium text-slate-300">
+                Target Batas LPSE / SPSE
+              </p>
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                {(
+                  [
+                    {
+                      limitMb: LPSE_LIMITS_MB.strict,
+                      label: "10 MB Ketat",
+                      desc: "Batas unggah ketat LPSE / SPSE (default)",
+                    },
+                    {
+                      limitMb: LPSE_LIMITS_MB.standard,
+                      label: "20 MB Standar",
+                      desc: "Batas unggah standar paket tender besar",
+                    },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.limitMb}
+                    type="button"
+                    onClick={() => setLpseLimitMb(opt.limitMb)}
+                    className={`rounded-xl border p-3 text-left transition-colors ${
+                      lpseLimitMb === opt.limitMb
+                        ? "border-indigo-500 bg-indigo-500/15 text-indigo-200"
+                        : "border-slate-800 bg-slate-950/70 text-slate-300 hover:border-slate-700"
+                    }`}
+                  >
+                    <span className="block text-sm font-semibold">
+                      {opt.label}
+                    </span>
+                    <span className="mt-0.5 block text-xs text-slate-400">
+                      {opt.desc}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-slate-800 bg-slate-950/70 px-4 py-3 text-sm text-slate-200 hover:border-slate-700">
               <input
                 type="checkbox"
@@ -280,6 +370,61 @@ export function CompressPage() {
                   </p>
                 </div>
               </div>
+
+              {lpseCompliance && (
+                <div
+                  className={`rounded-2xl border p-4 ${
+                    lpseCompliance.passed
+                      ? "border-emerald-500/30 bg-emerald-500/10"
+                      : "border-amber-500/30 bg-amber-500/10"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-start gap-2.5">
+                      {lpseCompliance.passed ? (
+                        <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
+                      ) : (
+                        <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-400" />
+                      )}
+                      <div>
+                        <p
+                          className={`text-sm font-semibold ${
+                            lpseCompliance.passed
+                              ? "text-emerald-200"
+                              : "text-amber-200"
+                          }`}
+                        >
+                          {lpseCompliance.passed
+                            ? `Lolos Syarat Unggah LPSE <= ${lpseLimitMb} MB`
+                            : "Masih melebihi batas LPSE — coba Kompres Tinggi atau pecah di menu Pisah"}
+                        </p>
+                        <p className="mt-1 text-xs text-slate-300">
+                          Ukuran Hasil: {formatFileSizeMb(compressedSize)} vs
+                          Batas Unggah LPSE: {lpseLimitMb} MB
+                        </p>
+                      </div>
+                    </div>
+
+                    {!lpseCompliance.passed && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveDocument({
+                            name: sourceDoc.name,
+                            buffer: new Uint8Array(outputBytes).slice().buffer,
+                            lastTool: "/compress",
+                          });
+                          navigate("/split");
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/20 px-3 py-2 text-xs font-semibold text-amber-100 transition-colors hover:bg-amber-500/30"
+                      >
+                        <Scissors className="h-3.5 w-3.5" />
+                        <span>Pecah di Menu Pisah</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
 
               <OutputRelayBar
                 outputBytes={outputBytes}

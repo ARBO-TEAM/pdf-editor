@@ -1,6 +1,7 @@
 import { AlertCircle, Check, Loader2 } from "lucide-react";
 import { useId, useMemo, useState } from "react";
 import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
+import { toast } from "sonner";
 import { OutputRelayBar } from "../components/OutputRelayBar";
 import { PdfDropzone } from "../components/PdfDropzone";
 import {
@@ -87,6 +88,17 @@ const HEADER_FOOTER_PRESETS: ReadonlyArray<{
       bottomRight: "",
     },
   },
+  {
+    label: "Paket Lelang / Proyek",
+    zones: {
+      topLeft: "{filename}",
+      topCenter: "",
+      topRight: "{date}",
+      bottomLeft: "",
+      bottomCenter: "Hal {page} dari {total}",
+      bottomRight: "",
+    },
+  },
 ];
 
 function hexToRgb01(hex: string): { r: number; g: number; b: number } {
@@ -153,11 +165,14 @@ export function HeaderFooterPage() {
     setOutputBytes(null);
     try {
       const pdfDoc = await PDFDocument.load(buffer);
-      setDocState({ name, buffer, pageCount: pdfDoc.getPageCount() });
+      const pageCount = pdfDoc.getPageCount();
+      setDocState({ name, buffer, pageCount });
+      toast.success(`"${name}" berhasil dimuat (${pageCount} halaman).`);
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Gagal membaca file PDF.",
-      );
+      const message =
+        err instanceof Error ? err.message : "Gagal membaca file PDF.";
+      setErrorMsg(message);
+      toast.error(message);
     }
   };
 
@@ -246,12 +261,14 @@ export function HeaderFooterPage() {
 
       const saved = await pdfDoc.save();
       setOutputBytes(saved);
+      toast.success("Header & footer berhasil diterapkan ke PDF.");
     } catch (err) {
-      setErrorMsg(
+      const message =
         err instanceof Error
           ? err.message
-          : "Gagal menerapkan header & footer.",
-      );
+          : "Gagal menerapkan header & footer.";
+      setErrorMsg(message);
+      toast.error(message);
     } finally {
       setIsProcessing(false);
     }

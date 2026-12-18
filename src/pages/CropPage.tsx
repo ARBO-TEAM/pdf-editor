@@ -1,7 +1,16 @@
-import { ChevronLeft, ChevronRight, Crop, FileUp, Loader2 } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Crop,
+  FileUp,
+  Loader2,
+  RotateCcw,
+} from "lucide-react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { PDFDocument } from "pdf-lib";
 import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
+import { useConfirm } from "../components/ConfirmDialog";
 import { OutputRelayBar } from "../components/OutputRelayBar";
 import { PdfDropzone } from "../components/PdfDropzone";
 import { useZodForm } from "../hooks/useZodForm";
@@ -17,6 +26,7 @@ interface LoadedCropDoc {
 }
 
 export function CropPage() {
+  const { confirm } = useConfirm();
   const [doc, setDoc] = useState<LoadedCropDoc | null>(null);
   const [previewPage, setPreviewPage] = useState(1);
   const [pageSizeMm, setPageSizeMm] = useState<{
@@ -31,18 +41,27 @@ export function CropPage() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const proxyRef = useRef<PDFDocumentProxy | null>(null);
 
-  const { values, fieldErrors, isValid, setField } = useZodForm(cropSchema, {
-    topMm: 0,
-    rightMm: 0,
-    bottomMm: 0,
-    leftMm: 0,
-  });
+  const { values, fieldErrors, isValid, setField, reset } = useZodForm(
+    cropSchema,
+    {
+      topMm: 0,
+      rightMm: 0,
+      bottomMm: 0,
+      leftMm: 0,
+    },
+  );
 
   useEffect(() => {
     return () => {
       proxyRef.current?.cleanup().catch(() => {});
     };
   }, []);
+
+  const hasNonZeroMargins =
+    values.topMm !== 0 ||
+    values.rightMm !== 0 ||
+    values.bottomMm !== 0 ||
+    values.leftMm !== 0;
 
   const loadFromBuffer = async (name: string, buffer: ArrayBuffer) => {
     setIsLoading(true);
@@ -56,10 +75,12 @@ export function CropPage() {
       proxyRef.current = proxy;
       setDoc({ name, buffer, proxy, numPages: proxy.numPages });
       setPreviewPage(1);
+      toast.success(`"${name}" dimuat (${proxy.numPages} halaman).`);
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Gagal memuat file PDF.",
-      );
+      const message =
+        err instanceof Error ? err.message : "Gagal memuat file PDF.";
+      setErrorMsg(message);
+      toast.error(message);
     } finally {
       setIsLoading(false);
     }
@@ -87,9 +108,10 @@ export function CropPage() {
 
     render().catch((err) => {
       if (!cancelled) {
-        setErrorMsg(
-          err instanceof Error ? err.message : "Gagal merender pratinjau.",
-        );
+        const message =
+          err instanceof Error ? err.message : "Gagal merender pratinjau.";
+        setErrorMsg(message);
+        toast.error(message);
       }
     });
 
@@ -97,6 +119,44 @@ export function CropPage() {
       cancelled = true;
     };
   }, [doc, previewPage]);
+
+  const handleResetMargins = async () => {
+    if (!hasNonZeroMargins) {
+      return;
+    }
+    const confirmed = await confirm({
+      title: "Reset nilai margin crop?",
+      description:
+        "Kembalikan seluruh margin atas, kanan, bawah, dan kiri ke 0 mm?",
+      confirmLabel: "Reset",
+      tone: "danger",
+    });
+    if (!confirmed) {
+      return;
+    }
+    reset({ topMm: 0, rightMm: 0, bottomMm: 0, leftMm: 0 });
+    setOutputBytes(null);
+    setErrorMsg(null);
+    toast.info("Margin crop direset ke 0 mm.");
+  };
+
+  const handleReplaceDoc = async () => {
+    if (hasNonZeroMargins) {
+      const confirmed = await confirm({
+        title: "Ganti dokumen PDF?",
+        description:
+          "Pengaturan margin crop saat ini akan dihapus. Yakin ingin mengganti file PDF?",
+        confirmLabel: "Ganti PDF",
+        tone: "danger",
+      });
+      if (!confirmed) {
+        return;
+      }
+    }
+    setDoc(null);
+    setOutputBytes(null);
+    setErrorMsg(null);
+  };
 
   const handleApplyCrop = async () => {
     if (!doc || !isValid) {
@@ -135,10 +195,12 @@ export function CropPage() {
 
       const bytes = await pdfDoc.save();
       setOutputBytes(bytes);
+      toast.success("Margin crop berhasil diterapkan.");
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Gagal memotong margin halaman.",
-      );
+      const message =
+        err instanceof Error ? err.message : "Gagal memotong margin halaman.";
+      setErrorMsg(message);
+      toast.error(message);
     } finally {
       setIsCropping(false);
     }
@@ -215,18 +277,26 @@ export function CropPage() {
                     : ""}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setDoc(null);
-                  setOutputBytes(null);
-                  setErrorMsg(null);
-                }}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 hover:bg-slate-700"
-              >
-                <FileUp className="h-3.5 w-3.5" />
-                <span>Ganti</span>
-              </button>
+              <div className="flex items-center gap-1.5">
+                {hasNonZeroMargins && (
+                  <button
+                    type="button"
+                    onClick={() => void handleResetMargins()}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 hover:bg-slate-700"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>Reset</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void handleReplaceDoc()}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 hover:bg-slate-700"
+                >
+                  <FileUp className="h-3.5 w-3.5" />
+                  <span>Ganti</span>
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-2 gap-3">

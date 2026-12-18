@@ -1,6 +1,7 @@
 import { AlertCircle, Check, Hash, Loader2 } from "lucide-react";
 import { useId, useMemo, useState } from "react";
 import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
+import { toast } from "sonner";
 import { OutputRelayBar } from "../components/OutputRelayBar";
 import { PdfDropzone } from "../components/PdfDropzone";
 import {
@@ -77,11 +78,14 @@ export function PageNumbersPage() {
     setOutputBytes(null);
     try {
       const pdfDoc = await PDFDocument.load(buffer);
-      setDocState({ name, buffer, pageCount: pdfDoc.getPageCount() });
+      const pageCount = pdfDoc.getPageCount();
+      setDocState({ name, buffer, pageCount });
+      toast.success(`"${name}" berhasil dimuat (${pageCount} halaman).`);
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Gagal memuat file PDF.",
-      );
+      const message =
+        err instanceof Error ? err.message : "Gagal memuat file PDF.";
+      setErrorMsg(message);
+      toast.error(message);
     }
   };
 
@@ -148,10 +152,12 @@ export function PageNumbersPage() {
 
       const saved = await pdfDoc.save();
       setOutputBytes(saved);
+      toast.success("Nomor halaman berhasil diterapkan ke PDF.");
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Gagal menyisipkan nomor halaman.",
-      );
+      const message =
+        err instanceof Error ? err.message : "Gagal menyisipkan nomor halaman.";
+      setErrorMsg(message);
+      toast.error(message);
     } finally {
       setIsProcessing(false);
     }

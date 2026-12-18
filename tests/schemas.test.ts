@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
   cropSchema,
+  dataPackConfigSchema,
   headerFooterSchema,
+  lpseSplitSizeSchema,
   nupSchema,
   ocrSchema,
   outputFilenameSchema,
@@ -12,6 +14,7 @@ import {
   protectSchema,
   scaleCalibrationSchema,
   takeoffMeasurementConfigSchema,
+  titleBlockRegionSchema,
   unlockSchema,
   watermarkSchema,
 } from "../src/lib/schemas";
@@ -450,6 +453,121 @@ describe("posterTilingSchema", () => {
         scalePercent: 20,
         addCutMarks: true,
         addLabels: true,
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe("lpseSplitSizeSchema", () => {
+  test("validates split size bounds between 1 and 100 MB", () => {
+    expect(lpseSplitSizeSchema.safeParse({ maxMb: 10 }).success).toBe(true);
+    expect(lpseSplitSizeSchema.safeParse({ maxMb: 20 }).success).toBe(true);
+    expect(lpseSplitSizeSchema.safeParse({ maxMb: 0.5 }).success).toBe(false);
+    expect(lpseSplitSizeSchema.safeParse({ maxMb: 101 }).success).toBe(false);
+  });
+});
+
+describe("dataPackConfigSchema", () => {
+  test("validates packType, Bates options, boolean flags, and LPSE limit", () => {
+    const parsed = dataPackConfigSchema.safeParse({
+      packType: "lpse",
+      batesPrefix: "  LELANG  ",
+      batesStart: 1,
+      addToc: true,
+      addDividers: true,
+      addPageNumbers: false,
+      lpseLimitMb: 10,
+    });
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect(parsed.data.batesPrefix).toBe("LELANG");
+    }
+
+    expect(
+      dataPackConfigSchema.safeParse({
+        packType: "pho",
+        batesPrefix: "",
+        batesStart: 99999,
+        addToc: false,
+        addDividers: false,
+        addPageNumbers: true,
+        lpseLimitMb: 20,
+      }).success,
+    ).toBe(true);
+
+    expect(
+      dataPackConfigSchema.safeParse({
+        packType: "other",
+        batesPrefix: "DOC",
+        batesStart: 1,
+        addToc: true,
+        addDividers: true,
+        addPageNumbers: true,
+        lpseLimitMb: 10,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      dataPackConfigSchema.safeParse({
+        packType: "lpse",
+        batesPrefix: "A".repeat(25),
+        batesStart: 1,
+        addToc: true,
+        addDividers: true,
+        addPageNumbers: true,
+        lpseLimitMb: 10,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      dataPackConfigSchema.safeParse({
+        packType: "lpse",
+        batesPrefix: "DOC",
+        batesStart: 0,
+        addToc: true,
+        addDividers: true,
+        addPageNumbers: true,
+        lpseLimitMb: 15,
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe("titleBlockRegionSchema", () => {
+  test("validates normalized title block crop coordinates", () => {
+    expect(
+      titleBlockRegionSchema.safeParse({
+        nx: 0.65,
+        ny: 0.75,
+        nw: 0.35,
+        nh: 0.25,
+      }).success,
+    ).toBe(true);
+
+    expect(
+      titleBlockRegionSchema.safeParse({
+        nx: 0.96,
+        ny: 0.5,
+        nw: 0.2,
+        nh: 0.2,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      titleBlockRegionSchema.safeParse({
+        nx: 0.1,
+        ny: 0.1,
+        nw: 0.04,
+        nh: 0.2,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      titleBlockRegionSchema.safeParse({
+        nx: -0.01,
+        ny: 0.1,
+        nw: 0.5,
+        nh: 1.01,
       }).success,
     ).toBe(false);
   });

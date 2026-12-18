@@ -1,6 +1,7 @@
 import { AlertCircle, Loader2, ScanText } from "lucide-react";
 import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
 import { useState } from "react";
+import { toast } from "sonner";
 import { OutputRelayBar } from "../components/OutputRelayBar";
 import { PdfDropzone } from "../components/PdfDropzone";
 import type { ActiveDocument } from "../context/ActiveDocumentContext";
@@ -9,15 +10,38 @@ import {
   preprocessScanPng,
   type ScanPreprocessMode,
 } from "../lib/image-preprocess";
+import { parsePrecastOcrToCsv } from "../lib/indonesian-standards";
 import { runOcrOnImages } from "../lib/ocr-lazy";
 import { extractTablesToCsv } from "../lib/ocr-table";
 import { loadPdfDocument, renderPageToPngBytes } from "../lib/pdf-worker";
 import { ocrSchema } from "../lib/schemas";
 
+type CsvPreset = "table" | "bbs" | "docket";
+
 interface OcrFormValues extends Record<string, unknown> {
   languages: Array<"eng" | "ind">;
   outputMode: "txt" | "md" | "csv" | "pdf";
   preprocess: ScanPreprocessMode;
+}
+
+function countGeneralCsvRows(csv: string): number {
+  const nonEmptyLines = csv
+    .split(/\r?\n/)
+    .filter((line) => line.trim().length > 0);
+  if (nonEmptyLines.length === 0) return 0;
+  return nonEmptyLines.length > 1 ? nonEmptyLines.length - 1 : 1;
+}
+
+function buildCsvFromPreset(
+  preset: CsvPreset,
+  fullMarkdown: string,
+  fullText: string,
+): { csv: string; rowCount: number } {
+  if (preset === "table") {
+    const csv = extractTablesToCsv(fullMarkdown);
+    return { csv, rowCount: countGeneralCsvRows(csv) };
+  }
+  return parsePrecastOcrToCsv(fullText, preset);
 }
 
 function sanitizeForWinAnsi(input: string): string {
@@ -63,6 +87,7 @@ export function OcrPage() {
   const [outputExt, setOutputExt] = useState<"txt" | "md" | "csv" | "pdf">(
     "pdf",
   );
+  const [csvPreset, setCsvPreset] = useState<CsvPreset>("table");
 
   const { values, fieldErrors, isValid, setField } = useZodForm<OcrFormValues>(
     ocrSchema,
@@ -76,13 +101,20 @@ export function OcrPage() {
   const handleFilesSelected = async (files: File[]) => {
     const file = files[0];
     if (!file) return;
-    const buffer = await file.arrayBuffer();
-    setSourceDoc({ name: file.name, buffer });
-    setOutputBytes(null);
-    setRecognizedText(null);
-    setRecognizedMarkdown(null);
-    setRecognizedCsv(null);
-    setErrorMsg(null);
+    try {
+      const buffer = await file.arrayBuffer();
+      setSourceDoc({ name: file.name, buffer });
+      setOutputBytes(null);
+      setRecognizedText(null);
+      setRecognizedMarkdown(null);
+      setRecognizedCsv(null);
+      setErrorMsg(null);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Gagal membaca file PDF.";
+      setErrorMsg(msg);
+      toast.error(msg);
+    }
   };
 
   const handleUseActiveDoc = (doc: ActiveDocument) => {
@@ -102,6 +134,47 @@ export function OcrPage() {
     setField("languages", next);
   };
 
+  const applyCsvPresetOutput = (
+    preset: CsvPreset,
+    markdown: string,
+    text: string,
+    pageCount?: number,
+  ) => {
+    const { csv, rowCount } = buildCsvFromPreset(preset, markdown, text);
+    if (!csv.trim() || rowCount === 0) {
+      const noTableMsg =
+        preset === "table"
+          ? "Tidak ada tabel yang terdeteksi pada dokumen ini. Coba mode Markdown atau Teks."
+          : "Tidak ada teks yang terdeteksi untuk preset konstruksi ini. Coba mode Markdown atau Teks.";
+      setRecognizedCsv(null);
+      setOutputBytes(null);
+      setErrorMsg(noTableMsg);
+      toast.error(noTableMsg);
+      return;
+    }
+
+    setErrorMsg(null);
+    setRecognizedCsv(csv);
+    const encoded = new TextEncoder().encode(csv);
+    setOutputExt("csv");
+    setOutputBytes(encoded);
+    if (pageCount !== undefined) {
+      toast.success(`OCR selesai untuk ${pageCount} halaman.`);
+    }
+    toast.success(`CSV berhasil dibuat (${rowCount} baris data).`);
+  };
+
+  const handleCsvPresetChange = (nextPreset: CsvPreset) => {
+    setCsvPreset(nextPreset);
+    if (
+      values.outputMode === "csv" &&
+      recognizedMarkdown !== null &&
+      recognizedText !== null
+    ) {
+      applyCsvPresetOutput(nextPreset, recognizedMarkdown, recognizedText);
+    }
+  };
+
   const handleRunOcr = async () => {
     if (!sourceDoc || !isValid) return;
 
@@ -113,6 +186,7 @@ export function OcrPage() {
     setRecognizedText(null);
     setRecognizedMarkdown(null);
     setRecognizedCsv(null);
+    toast.info(`Memulai OCR lokal untuk ${sourceDoc.name}...`);
 
     try {
       const pdfProxy = await loadPdfDocument(sourceDoc.buffer);
@@ -142,26 +216,25 @@ export function OcrPage() {
       setRecognizedText(ocrResult.fullText);
       setRecognizedMarkdown(ocrResult.fullMarkdown);
 
+      const pageCount = ocrResult.pages.length;
+
       if (values.outputMode === "txt") {
         const encoded = new TextEncoder().encode(ocrResult.fullText);
         setOutputExt("txt");
         setOutputBytes(encoded);
+        toast.success(`OCR selesai untuk ${pageCount} halaman.`);
       } else if (values.outputMode === "md") {
         const encoded = new TextEncoder().encode(ocrResult.fullMarkdown);
         setOutputExt("md");
         setOutputBytes(encoded);
+        toast.success(`OCR selesai untuk ${pageCount} halaman.`);
       } else if (values.outputMode === "csv") {
-        const csv = extractTablesToCsv(ocrResult.fullMarkdown);
-        if (!csv.trim()) {
-          setErrorMsg(
-            "Tidak ada tabel yang terdeteksi pada dokumen ini. Coba mode Markdown atau Teks.",
-          );
-        } else {
-          setRecognizedCsv(csv);
-          const encoded = new TextEncoder().encode(csv);
-          setOutputExt("csv");
-          setOutputBytes(encoded);
-        }
+        applyCsvPresetOutput(
+          csvPreset,
+          ocrResult.fullMarkdown,
+          ocrResult.fullText,
+          pageCount,
+        );
       } else {
         setStageLabel("Menyisipkan lapisan teks tersembunyi ke PDF...");
         const pdfDoc = await PDFDocument.load(sourceDoc.buffer.slice(0));
@@ -193,16 +266,18 @@ export function OcrPage() {
         const saved = await pdfDoc.save();
         setOutputExt("pdf");
         setOutputBytes(saved);
+        toast.success(`OCR selesai untuk ${pageCount} halaman.`);
       }
 
       setProgress(100);
       setStageLabel("OCR selesai");
     } catch (err) {
-      setErrorMsg(
+      const msg =
         err instanceof Error
           ? err.message
-          : "Gagal menjalankan OCR pada dokumen PDF.",
-      );
+          : "Gagal menjalankan OCR pada dokumen PDF.";
+      setErrorMsg(msg);
+      toast.error(msg);
     } finally {
       setIsProcessing(false);
     }
@@ -367,6 +442,53 @@ export function OcrPage() {
                 ))}
               </div>
             </div>
+
+            {values.outputMode === "csv" && (
+              <div>
+                <p className="mb-2 text-xs font-medium text-slate-300">
+                  Preset Ekstraksi Dokumen Konstruksi Indonesia
+                </p>
+                <div className="grid gap-2.5 sm:grid-cols-3">
+                  {(
+                    [
+                      {
+                        id: "table",
+                        title: "Tabel Umum (.csv)",
+                        desc: "Ekstrak tabel terdeteksi standar dari hasil OCR (default).",
+                      },
+                      {
+                        id: "bbs",
+                        title: "Pembesian / BBS (SNI)",
+                        desc: "Ekstrak Bar Mark, Diameter, Panjang Potong, Qty, dan Berat Baja SNI (kg).",
+                      },
+                      {
+                        id: "docket",
+                        title: "Surat Jalan Beton Ready-Mix",
+                        desc: "Ekstrak Ref Surat Jalan, Mutu Beton (K-350/fc'), Slump (cm), dan Volume (m3).",
+                      },
+                    ] as const
+                  ).map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => handleCsvPresetChange(preset.id)}
+                      className={`rounded-xl border p-3 text-left transition-colors ${
+                        csvPreset === preset.id
+                          ? "border-indigo-500 bg-indigo-500/15 text-indigo-200"
+                          : "border-slate-800 bg-slate-950/70 text-slate-300 hover:border-slate-700"
+                      }`}
+                    >
+                      <span className="block text-sm font-semibold">
+                        {preset.title}
+                      </span>
+                      <span className="mt-0.5 block text-xs text-slate-400">
+                        {preset.desc}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {isProcessing && (
               <div className="space-y-1.5">

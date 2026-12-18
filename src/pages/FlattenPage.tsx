@@ -1,6 +1,7 @@
 import { AlertCircle, Layers, Loader2 } from "lucide-react";
 import { PDFDocument } from "pdf-lib";
 import { useState } from "react";
+import { toast } from "sonner";
 import { OutputRelayBar } from "../components/OutputRelayBar";
 import { PdfDropzone } from "../components/PdfDropzone";
 import type { ActiveDocument } from "../context/ActiveDocumentContext";
@@ -21,11 +22,18 @@ export function FlattenPage() {
   const handleFilesSelected = async (files: File[]) => {
     const file = files[0];
     if (!file) return;
-    const buffer = await file.arrayBuffer();
-    setSourceDoc({ name: file.name, buffer });
-    setOutputBytes(null);
-    setFlattenedInfo(null);
-    setErrorMsg(null);
+    try {
+      const buffer = await file.arrayBuffer();
+      setSourceDoc({ name: file.name, buffer });
+      setOutputBytes(null);
+      setFlattenedInfo(null);
+      setErrorMsg(null);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Gagal membaca file PDF.";
+      setErrorMsg(msg);
+      toast.error(msg);
+    }
   };
 
   const handleUseActiveDoc = (doc: ActiveDocument) => {
@@ -56,11 +64,12 @@ export function FlattenPage() {
         }
         const saved = await srcPdf.save();
         setOutputBytes(saved);
-        setFlattenedInfo(
+        const infoMsg =
           fieldCount > 0
             ? `${fieldCount} kolom formulir AcroForm berhasil diratakan menjadi konten statis.`
-            : "Dokumen disimpan ulang sebagai PDF statis (tidak ada kolom AcroForm aktif).",
-        );
+            : "Dokumen disimpan ulang sebagai PDF statis (tidak ada kolom AcroForm aktif).";
+        setFlattenedInfo(infoMsg);
+        toast.success(infoMsg);
       } else {
         const pdfProxy = await loadPdfDocument(sourceDoc.buffer);
         const outPdf = await PDFDocument.create();
@@ -81,14 +90,15 @@ export function FlattenPage() {
 
         const saved = await outPdf.save();
         setOutputBytes(saved);
-        setFlattenedInfo(
-          `Seluruh ${numPages} halaman berhasil dirasterisasi menjadi gambar statis (2x DPI).`,
-        );
+        const infoMsg = `Seluruh ${numPages} halaman berhasil dirasterisasi menjadi gambar statis (2x DPI).`;
+        setFlattenedInfo(infoMsg);
+        toast.success(infoMsg);
       }
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Gagal meratakan dokumen PDF.",
-      );
+      const msg =
+        err instanceof Error ? err.message : "Gagal meratakan dokumen PDF.";
+      setErrorMsg(msg);
+      toast.error(msg);
     } finally {
       setIsProcessing(false);
     }

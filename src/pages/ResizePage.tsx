@@ -7,6 +7,7 @@ import {
   StandardFonts,
 } from "pdf-lib";
 import { useMemo, useState } from "react";
+import { toast } from "sonner";
 import { OutputRelayBar } from "../components/OutputRelayBar";
 import { PdfDropzone } from "../components/PdfDropzone";
 import { useZodForm } from "../hooks/useZodForm";
@@ -205,9 +206,10 @@ export function ResizePage() {
           : null,
       });
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Gagal memuat file PDF.",
-      );
+      const message =
+        err instanceof Error ? err.message : "Gagal memuat file PDF.";
+      setErrorMsg(message);
+      toast.error(message);
     } finally {
       setIsLoading(false);
     }
@@ -266,12 +268,16 @@ export function ResizePage() {
         suffix: "resized",
         pageCount: embeddedPages.length,
       });
+      toast.success(
+        `Ukuran ${embeddedPages.length} halaman PDF berhasil diubah.`,
+      );
     } catch (err) {
-      setErrorMsg(
+      const message =
         err instanceof Error
           ? err.message
-          : "Gagal mengubah ukuran halaman PDF.",
-      );
+          : "Gagal mengubah ukuran halaman PDF.";
+      setErrorMsg(message);
+      toast.error(message);
     } finally {
       setIsProcessing(false);
     }
@@ -326,15 +332,18 @@ export function ResizePage() {
       }
 
       const bytes = await outDoc.save();
+      const outPageCount = outDoc.getPageCount();
       setOutput({
         bytes,
         suffix: "nup",
-        pageCount: outDoc.getPageCount(),
+        pageCount: outPageCount,
       });
+      toast.success(`PDF N-up berhasil disusun: ${outPageCount} lembar.`);
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Gagal menyusun N-up PDF.",
-      );
+      const message =
+        err instanceof Error ? err.message : "Gagal menyusun N-up PDF.";
+      setErrorMsg(message);
+      toast.error(message);
     } finally {
       setIsProcessing(false);
     }
@@ -394,17 +403,22 @@ export function ResizePage() {
       }
 
       const bytes = await outDoc.save();
+      const tileCount = outDoc.getPageCount();
       setOutput({
         bytes,
         suffix: "tiled",
-        pageCount: outDoc.getPageCount(),
+        pageCount: tileCount,
       });
+      toast.success(
+        `Poster Tile ${tileForm.values.targetPreset} selesai dibuat: ${tileCount} lembar`,
+      );
     } catch (err) {
-      setErrorMsg(
+      const message =
         err instanceof Error
           ? err.message
-          : "Gagal membagi halaman poster PDF.",
-      );
+          : "Gagal membagi halaman poster PDF.";
+      setErrorMsg(message);
+      toast.error(message);
     } finally {
       setIsProcessing(false);
     }

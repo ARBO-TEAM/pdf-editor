@@ -168,3 +168,24 @@ export const posterTilingSchema = z.object({
   addCutMarks: z.boolean(),
   addLabels: z.boolean(),
 });
+
+export const lpseSplitSizeSchema = z.object({
+  maxMb: z.number().min(1).max(100),
+});
+
+export const dataPackConfigSchema = z.object({
+  packType: z.enum(["lpse", "pho"]),
+  batesPrefix: z.string().trim().max(24),
+  batesStart: z.number().int().min(1).max(99999),
+  addToc: z.boolean(),
+  addDividers: z.boolean(),
+  addPageNumbers: z.boolean(),
+  lpseLimitMb: z.union([z.literal(10), z.literal(20)]),
+});
+
+export const titleBlockRegionSchema = z.object({
+  nx: z.number().min(0).max(0.95),
+  ny: z.number().min(0).max(0.95),
+  nw: z.number().min(0.05).max(1),
+  nh: z.number().min(0.05).max(1),
+});

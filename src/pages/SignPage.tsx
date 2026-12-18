@@ -24,6 +24,8 @@ import {
 } from "react";
 import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
 import type * as pdfjsLib from "pdfjs-dist";
+import { toast } from "sonner";
+import { useConfirm } from "../components/ConfirmDialog";
 import { OutputRelayBar } from "../components/OutputRelayBar";
 import { PdfDropzone } from "../components/PdfDropzone";
 import {
@@ -118,6 +120,7 @@ function formatDateStamp(): string {
 
 export function SignPage() {
   const { activeDoc, setActiveDocument } = useActiveDocument();
+  const { confirm } = useConfirm();
   const [docState, setDocState] = useState<{
     name: string;
     buffer: ArrayBuffer;
@@ -196,8 +199,11 @@ export function SignPage() {
       setPlacement(null);
       setQrHash(null);
       setQrDataUrl(null);
+      toast.success(`"${name}" berhasil dimuat (${proxy.numPages} halaman).`);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Gagal memuat PDF.");
+      const message = err instanceof Error ? err.message : "Gagal memuat PDF.";
+      setErrorMsg(message);
+      toast.error(message);
     } finally {
       setIsLoadingDoc(false);
     }
@@ -302,7 +308,9 @@ export function SignPage() {
       !ACCEPTED_IMAGE_TYPES.has(file.type) &&
       !ACCEPTED_IMAGE_EXT_RE.test(file.name)
     ) {
-      setErrorMsg("Harap unggah file gambar (PNG, JPG, atau WebP).");
+      const message = "Harap unggah file gambar (PNG, JPG, atau WebP).";
+      setErrorMsg(message);
+      toast.error(message);
       return;
     }
     setErrorMsg(null);
@@ -332,12 +340,14 @@ export function SignPage() {
       setActiveDataUrl(cleanedDataUrl);
       setBgProgress(100);
       setBgStatus("Latar putih berhasil dibersihkan.");
+      toast.success("Latar putih berhasil dibersihkan.");
     } catch (err) {
-      setBgError(
+      const message =
         err instanceof Error
           ? err.message
-          : "Gagal membersihkan latar putih pada gambar.",
-      );
+          : "Gagal membersihkan latar putih pada gambar.";
+      setBgError(message);
+      toast.error(message);
     } finally {
       setIsRemovingBg(false);
     }
@@ -361,12 +371,14 @@ export function SignPage() {
       setActiveDataUrl(cleanedDataUrl);
       setBgProgress(100);
       setBgStatus("Latar belakang berhasil dihapus.");
+      toast.success("Latar belakang berhasil dihapus dengan MODNet.");
     } catch (err) {
-      setBgError(
+      const message =
         err instanceof Error
           ? err.message
-          : "Gagal menghapus latar belakang dengan AI (MODNet).",
-      );
+          : "Gagal menghapus latar belakang dengan AI (MODNet).";
+      setBgError(message);
+      toast.error(message);
     } finally {
       setIsRemovingBg(false);
     }
@@ -402,9 +414,10 @@ export function SignPage() {
 
   const handleGenerateQr = async () => {
     if (!docState) {
-      setErrorMsg(
-        "Unggah atau pilih dokumen PDF terlebih dahulu untuk membuat stempel QR SHA-256.",
-      );
+      const message =
+        "Unggah atau pilih dokumen PDF terlebih dahulu untuk membuat stempel QR SHA-256.";
+      setErrorMsg(message);
+      toast.error(message);
       return;
     }
     setIsGeneratingQr(true);
@@ -420,12 +433,14 @@ export function SignPage() {
       setQrHash(hash);
       setQrDataUrl(dataUrl);
       setActiveDataUrl(dataUrl);
+      toast.success("Stempel QR SHA-256 siap ditempel");
     } catch (err) {
-      setErrorMsg(
+      const message =
         err instanceof Error
           ? err.message
-          : "Gagal membuat stempel QR SHA-256.",
-      );
+          : "Gagal membuat stempel QR SHA-256.";
+      setErrorMsg(message);
+      toast.error(message);
     } finally {
       setIsGeneratingQr(false);
     }
@@ -433,13 +448,15 @@ export function SignPage() {
 
   const handleSaveToLibrary = async () => {
     if (!activeDataUrl) {
-      setErrorMsg("Buat atau unggah tanda tangan terlebih dahulu.");
+      const message = "Buat atau unggah tanda tangan terlebih dahulu.";
+      setErrorMsg(message);
+      toast.error(message);
       return;
     }
     if (savedList.length >= MAX_SAVED_SIGNATURES) {
-      setErrorMsg(
-        `Maksimal ${MAX_SAVED_SIGNATURES} tanda tangan/paraf tersimpan. Hapus salah satu terlebih dahulu.`,
-      );
+      const message = `Maksimal ${MAX_SAVED_SIGNATURES} tanda tangan/paraf tersimpan. Hapus salah satu terlebih dahulu.`;
+      setErrorMsg(message);
+      toast.error(message);
       return;
     }
     setErrorMsg(null);
@@ -453,11 +470,21 @@ export function SignPage() {
     };
     await saveSignature(entry);
     await refreshSaved();
+    toast.success("Tanda tangan disimpan ke daftar lokal");
   };
 
-  const handleDeleteSaved = async (id: string) => {
-    await deleteSignature(id);
+  const handleDeleteSaved = async (item: SavedSignature) => {
+    const confirmed = await confirm({
+      title: `Hapus tanda tangan "${item.name}"?`,
+      description:
+        "Tanda tangan yang tersimpan di penyimpanan lokal browser akan dihapus.",
+      confirmLabel: "Hapus",
+      tone: "danger",
+    });
+    if (!confirmed) return;
+    await deleteSignature(item.id);
     await refreshSaved();
+    toast.success(`Tanda tangan "${item.name}" dihapus.`);
   };
 
   const handlePreviewClick = (e: MouseEvent<HTMLDivElement>) => {
@@ -532,12 +559,14 @@ export function SignPage() {
 
       const saved = await pdfDoc.save();
       setOutputBytes(saved);
+      toast.success("Tanda tangan berhasil ditempel ke PDF");
     } catch (err) {
-      setErrorMsg(
+      const message =
         err instanceof Error
           ? err.message
-          : "Gagal menempelkan tanda tangan ke PDF.",
-      );
+          : "Gagal menempelkan tanda tangan ke PDF.";
+      setErrorMsg(message);
+      toast.error(message);
     } finally {
       setIsEmbedding(false);
     }
@@ -877,7 +906,7 @@ export function SignPage() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => void handleDeleteSaved(item.id)}
+                        onClick={() => void handleDeleteSaved(item)}
                         aria-label={`Hapus ${item.name}`}
                         className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-rose-400"
                       >

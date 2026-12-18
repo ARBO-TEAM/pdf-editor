@@ -1,5 +1,6 @@
 import { AlertCircle, Eye, EyeOff, Loader2, Lock } from "lucide-react";
 import { useId, useState } from "react";
+import { toast } from "sonner";
 import { OutputRelayBar } from "../components/OutputRelayBar";
 import { PdfDropzone } from "../components/PdfDropzone";
 import type { ActiveDocument } from "../context/ActiveDocumentContext";
@@ -72,10 +73,12 @@ export function ProtectPage() {
         (p) => setProgress(Math.round(p * 100)),
       );
       setOutputBytes(result);
+      toast.success("PDF berhasil dikunci dan dienkripsi.");
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Gagal mengenkripsi dokumen PDF.",
-      );
+      const message =
+        err instanceof Error ? err.message : "Gagal mengenkripsi dokumen PDF.";
+      setErrorMsg(message);
+      toast.error(message);
     } finally {
       setIsProcessing(false);
     }

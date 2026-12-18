@@ -92,6 +92,12 @@ export async function loadSessionDraft(): Promise<SessionDraft | null> {
   return result ?? null;
 }
 
+export async function clearSessionDraft(): Promise<void> {
+  await withStore(STORE_DRAFTS, "readwrite", (store) =>
+    store.delete(ACTIVE_SESSION_ID),
+  );
+}
+
 export async function clearAllLocalData(): Promise<void> {
   const db = await openDb();
   try {

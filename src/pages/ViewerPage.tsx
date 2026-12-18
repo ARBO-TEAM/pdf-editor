@@ -17,6 +17,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { toast } from "sonner";
 import { OutputRelayBar } from "../components/OutputRelayBar";
 import { PdfDropzone } from "../components/PdfDropzone";
 import { useActiveDocument } from "../context/ActiveDocumentContext";
@@ -127,9 +128,10 @@ export function ViewerPage() {
           });
         }
       } catch (err) {
-        setErrorMsg(
-          err instanceof Error ? err.message : "Gagal memuat dokumen PDF.",
-        );
+        const message =
+          err instanceof Error ? err.message : "Gagal memuat dokumen PDF.";
+        setErrorMsg(message);
+        toast.error(message);
       } finally {
         setIsLoadingDoc(false);
       }
@@ -292,10 +294,16 @@ export function ViewerPage() {
 
       setSearchResults(matches);
       setHasSearched(true);
+      if (matches.length > 0) {
+        toast.info(`Ditemukan pada ${matches.length} halaman.`);
+      } else {
+        toast.info("Kata tidak ditemukan.");
+      }
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Gagal mencari teks di PDF.",
-      );
+      const message =
+        err instanceof Error ? err.message : "Gagal mencari teks di PDF.";
+      setErrorMsg(message);
+      toast.error(message);
     } finally {
       setIsSearching(false);
       setSearchStatus("");
@@ -328,21 +336,26 @@ export function ViewerPage() {
         },
       );
 
-      setSearchResults(
-        ranked.slice(0, 5).map((item) => ({
-          page: item.page,
-          score: item.score,
-          snippet: item.snippet,
-        })),
-      );
+      const topResults = ranked.slice(0, 5).map((item) => ({
+        page: item.page,
+        score: item.score,
+        snippet: item.snippet,
+      }));
+      setSearchResults(topResults);
       setSearchProgress(100);
       setHasSearched(true);
+      if (topResults.length > 0) {
+        toast.info(`Ditemukan pada ${topResults.length} halaman.`);
+      } else {
+        toast.info("Kata tidak ditemukan.");
+      }
     } catch (err) {
-      setErrorMsg(
+      const message =
         err instanceof Error
           ? err.message
-          : "Gagal menjalankan pencarian semantik AI.",
-      );
+          : "Gagal menjalankan pencarian semantik AI.";
+      setErrorMsg(message);
+      toast.error(message);
     } finally {
       setIsSearching(false);
       setSearchStatus("");

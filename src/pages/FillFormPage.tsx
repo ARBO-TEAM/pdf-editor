@@ -13,6 +13,7 @@ import {
   PDFRadioGroup,
   PDFTextField,
 } from "pdf-lib";
+import { toast } from "sonner";
 import { OutputRelayBar } from "../components/OutputRelayBar";
 import { PdfDropzone } from "../components/PdfDropzone";
 import {
@@ -128,12 +129,18 @@ export function FillFormPage() {
 
       setFields(parsed);
       setDocState({ name, buffer, pageCount: pdfDoc.getPageCount() });
+      if (parsed.length === 0) {
+        toast.info(`"${name}" tidak memiliki kolom formulir interaktif.`);
+      } else {
+        toast.success(`"${name}" dimuat (${parsed.length} kolom formulir).`);
+      }
     } catch (err) {
-      setErrorMsg(
+      const message =
         err instanceof Error
           ? err.message
-          : "Gagal membaca kolom formulir PDF.",
-      );
+          : "Gagal membaca kolom formulir PDF.";
+      setErrorMsg(message);
+      toast.error(message);
     } finally {
       setIsLoading(false);
     }
@@ -190,12 +197,14 @@ export function FillFormPage() {
 
       const saved = await pdfDoc.save();
       setOutputBytes(saved);
+      toast.success("Isian formulir berhasil disimpan ke PDF.");
     } catch (err) {
-      setErrorMsg(
+      const message =
         err instanceof Error
           ? err.message
-          : "Gagal menyimpan isian formulir ke PDF.",
-      );
+          : "Gagal menyimpan isian formulir ke PDF.";
+      setErrorMsg(message);
+      toast.error(message);
     } finally {
       setIsSaving(false);
     }

@@ -1,6 +1,8 @@
 import { AlertCircle, FileText, Loader2, Save, Trash2 } from "lucide-react";
 import { PDFDocument } from "pdf-lib";
 import { useState } from "react";
+import { toast } from "sonner";
+import { useConfirm } from "../components/ConfirmDialog";
 import { OutputRelayBar } from "../components/OutputRelayBar";
 import { PdfDropzone } from "../components/PdfDropzone";
 import type { ActiveDocument } from "../context/ActiveDocumentContext";
@@ -59,6 +61,7 @@ const FIELD_CONFIG: ReadonlyArray<{
 ];
 
 export function MetadataPage() {
+  const { confirm } = useConfirm();
   const [sourceDoc, setSourceDoc] = useState<{
     name: string;
     buffer: ArrayBuffer;
@@ -90,9 +93,10 @@ export function MetadataPage() {
       });
       setSourceDoc({ name, buffer, pageCount: pdfDoc.getPageCount() });
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Gagal membaca metadata PDF.",
-      );
+      const message =
+        err instanceof Error ? err.message : "Gagal membaca metadata PDF.";
+      setErrorMsg(message);
+      toast.error(message);
       setSourceDoc(null);
     } finally {
       setIsLoading(false);
@@ -110,7 +114,10 @@ export function MetadataPage() {
     await loadMetadata(doc.name, doc.buffer);
   };
 
-  const applyAndSave = async (nextValues: MetadataValues) => {
+  const applyAndSave = async (
+    nextValues: MetadataValues,
+    successMessage = "Metadata PDF berhasil disimpan.",
+  ) => {
     if (!sourceDoc) return;
 
     setIsSaving(true);
@@ -132,18 +139,33 @@ export function MetadataPage() {
 
       const saved = await pdfDoc.save();
       setOutputBytes(saved);
+      toast.success(successMessage);
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Gagal menyimpan metadata PDF.",
-      );
+      const message =
+        err instanceof Error ? err.message : "Gagal menyimpan metadata PDF.";
+      setErrorMsg(message);
+      toast.error(message);
     } finally {
       setIsSaving(false);
     }
   };
 
   const handleClearAll = async () => {
+    const confirmed = await confirm({
+      title: "Hapus seluruh metadata dokumen?",
+      description:
+        "Judul, penulis, subjek, kata kunci, pembuat, dan produser akan dikosongkan demi privasi dokumen.",
+      confirmLabel: "Hapus Metadata",
+      tone: "danger",
+    });
+    if (!confirmed) {
+      return;
+    }
     reset(EMPTY_METADATA);
-    await applyAndSave(EMPTY_METADATA);
+    await applyAndSave(
+      EMPTY_METADATA,
+      "Seluruh metadata dokumen berhasil dibersihkan.",
+    );
   };
 
   return (
@@ -255,7 +277,7 @@ export function MetadataPage() {
                 <button
                   type="button"
                   disabled={isSaving}
-                  onClick={handleClearAll}
+                  onClick={() => void handleClearAll()}
                   className="inline-flex items-center justify-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-sm font-semibold text-rose-300 transition-colors hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <Trash2 className="h-4 w-4" />

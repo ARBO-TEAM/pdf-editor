@@ -32,7 +32,6 @@ import {
   Stamp,
   Sun,
   Tags,
-  Trash2,
   Unlock,
   X,
 } from "lucide-react";
@@ -44,6 +43,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { Toaster, toast } from "sonner";
 import { useActiveDocument } from "../context/ActiveDocumentContext";
 import {
   APP_ROUTES,
@@ -53,6 +53,7 @@ import {
   type SidebarGroup,
 } from "../routes";
 import { CommandPalette } from "./CommandPalette";
+import { useConfirm } from "./ConfirmDialog";
 
 type ThemeMode = "light" | "dark";
 type CollapsedGroupsState = Partial<Record<SidebarGroup, boolean>>;
@@ -148,8 +149,14 @@ export interface AppShellProps {
 }
 
 export function AppShell({ children }: AppShellProps) {
-  const { activeDoc, currentPath, navigate, clearAllAndExit } =
-    useActiveDocument();
+  const {
+    activeDoc,
+    currentPath,
+    navigate,
+    clearActiveDocument,
+    clearAllAndExit,
+  } = useActiveDocument();
+  const { confirm } = useConfirm();
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState<CollapsedGroupsState>(
@@ -159,7 +166,6 @@ export function AppShell({ children }: AppShellProps) {
   const [isPaletteOpen, setIsPaletteOpen] = useState(false);
   const [isClearing, setIsClearing] = useState(false);
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
-  const exitDialogRef = useRef<HTMLDialogElement>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const sidebarFilterId = useId();
 
@@ -267,23 +273,44 @@ export function AppShell({ children }: AppShellProps) {
     menuButtonRef.current?.focus();
   };
 
-  const openExitDialog = () => {
-    exitDialogRef.current?.showModal();
-  };
-
-  const closeExitDialog = () => {
-    exitDialogRef.current?.close();
-  };
-
-  const handleConfirmExit = async () => {
+  const handleRequestExit = async () => {
+    const confirmed = await confirm({
+      ariaLabel: "Konfirmasi hapus data lokal",
+      title: "Hapus seluruh data lokal & keluar?",
+      description:
+        "Tindakan ini akan menghapus draft sesi dokumen aktif, anotasi sementara, serta seluruh tanda tangan tersimpan dari penyimpanan lokal browser (IndexedDB).",
+      confirmLabel: "Hapus & Keluar",
+      cancelLabel: "Batal",
+      tone: "danger",
+    });
+    if (!confirmed) {
+      return;
+    }
     setIsClearing(true);
     try {
       await clearAllAndExit();
-      closeExitDialog();
       setIsSidebarOpen(false);
+      toast.success("Semua data lokal berhasil dibersihkan.");
     } finally {
       setIsClearing(false);
     }
+  };
+
+  const handleRemoveActiveDoc = async () => {
+    if (!activeDoc) {
+      return;
+    }
+    const confirmed = await confirm({
+      title: "Hapus dokumen aktif?",
+      description: `Hapus "${activeDoc.name}" dari sesi aktif? Dokumen di komputer Anda tidak ikut terhapus.`,
+      confirmLabel: "Hapus",
+      tone: "danger",
+    });
+    if (!confirmed) {
+      return;
+    }
+    clearActiveDocument();
+    toast.success("Dokumen aktif dihapus.");
   };
 
   const isLightTheme = theme === "light";
@@ -464,9 +491,10 @@ export function AppShell({ children }: AppShellProps) {
         <div className="border-t border-[var(--c-border)] p-2.5">
           <button
             type="button"
-            onClick={openExitDialog}
+            onClick={() => void handleRequestExit()}
+            disabled={isClearing}
             title="Keluar & Bersihkan Data"
-            className={`flex min-h-11 w-full items-center rounded-lg py-2 text-sm font-medium text-[var(--c-err-ink)] transition-colors hover:bg-[var(--c-err-bg)] lg:min-h-0 lg:py-2 ${
+            className={`flex min-h-11 w-full items-center rounded-lg py-2 text-sm font-medium text-[var(--c-err-ink)] transition-colors hover:bg-[var(--c-err-bg)] disabled:opacity-50 lg:min-h-0 lg:py-2 ${
               isCollapsed
                 ? "gap-2.5 px-2.5 lg:justify-center lg:px-0"
                 : "gap-2.5 px-2.5"
@@ -522,20 +550,31 @@ export function AppShell({ children }: AppShellProps) {
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             {activeDoc && (
-              <button
-                type="button"
-                onClick={() => handleNavigate("/viewer")}
-                title={`Dokumen aktif: ${activeDoc.name}`}
-                className="flex max-w-28 items-center gap-1.5 rounded-full border border-[var(--c-accent)]/30 bg-[var(--c-accent-soft)] px-2.5 py-1.5 text-xs font-medium text-[var(--c-accent-ink)] transition-colors hover:bg-[var(--c-surface-alt)] sm:max-w-64 sm:gap-2 sm:px-3"
-              >
-                <FileText className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">{activeDoc.name}</span>
-                {activeDoc.pageCount !== undefined && (
-                  <span className="hidden shrink-0 text-xs opacity-80 sm:inline">
-                    {activeDoc.pageCount} hal
-                  </span>
-                )}
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleNavigate("/viewer")}
+                  title={`Dokumen aktif: ${activeDoc.name}`}
+                  className="flex max-w-28 items-center gap-1.5 rounded-full border border-[var(--c-accent)]/30 bg-[var(--c-accent-soft)] px-2.5 py-1.5 text-xs font-medium text-[var(--c-accent-ink)] transition-colors hover:bg-[var(--c-surface-alt)] sm:max-w-64 sm:gap-2 sm:px-3"
+                >
+                  <FileText className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{activeDoc.name}</span>
+                  {activeDoc.pageCount !== undefined && (
+                    <span className="hidden shrink-0 text-xs opacity-80 sm:inline">
+                      {activeDoc.pageCount} hal
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleRemoveActiveDoc()}
+                  aria-label="Hapus dokumen aktif dari header"
+                  title="Hapus dokumen aktif"
+                  className="hidden h-7 w-7 items-center justify-center rounded-full border border-[var(--c-border)] bg-[var(--c-surface)] text-[var(--c-ink-muted)] transition-colors hover:border-[var(--c-err-ink)]/40 hover:bg-[var(--c-err-bg)] hover:text-[var(--c-err-ink)] sm:inline-flex"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </>
             )}
 
             <button
@@ -582,55 +621,7 @@ export function AppShell({ children }: AppShellProps) {
         onClose={() => setIsPaletteOpen(false)}
       />
 
-      <dialog
-        ref={exitDialogRef}
-        onCancel={(e) => {
-          e.preventDefault();
-          closeExitDialog();
-        }}
-        onClick={(e) => {
-          if (e.target === exitDialogRef.current) {
-            closeExitDialog();
-          }
-        }}
-        aria-label="Konfirmasi hapus data lokal"
-        className="m-auto w-full max-w-md rounded-2xl border border-[var(--c-border)] bg-[var(--c-surface)] p-6 text-[var(--c-ink)] shadow-xl"
-      >
-        <div className="flex items-start gap-3">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--c-err-bg)] text-[var(--c-err-ink)]">
-            <Trash2 className="h-5 w-5" />
-          </span>
-          <div>
-            <h2 className="text-base font-semibold text-[var(--c-ink)]">
-              Hapus seluruh data lokal &amp; keluar?
-            </h2>
-            <p className="mt-1.5 text-sm text-[var(--c-ink-muted)]">
-              Tindakan ini akan menghapus draft sesi dokumen aktif, anotasi
-              sementara, serta seluruh tanda tangan tersimpan dari penyimpanan
-              lokal browser (IndexedDB).
-            </p>
-          </div>
-        </div>
-
-        <div className="mt-6 flex items-center justify-end gap-2.5">
-          <button
-            type="button"
-            onClick={closeExitDialog}
-            disabled={isClearing}
-            className="rounded-lg border border-[var(--c-border-strong)] bg-[var(--c-surface-alt)] px-4 py-2 text-sm font-medium text-[var(--c-ink)] hover:opacity-90 disabled:opacity-50"
-          >
-            Batal
-          </button>
-          <button
-            type="button"
-            onClick={handleConfirmExit}
-            disabled={isClearing}
-            className="rounded-lg bg-[var(--c-err-solid)] px-4 py-2 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"
-          >
-            {isClearing ? "Menghapus..." : "Hapus & Keluar"}
-          </button>
-        </div>
-      </dialog>
+      <Toaster position="bottom-right" theme={theme} richColors closeButton />
     </div>
   );
 }

@@ -418,6 +418,15 @@ test.describe("PDF Studio E2E", () => {
     await expect(page.getByLabel("Judul (Title)")).toHaveValue("Judul Rahasia");
     await expect(page.getByLabel("Penulis (Author)")).toHaveValue("Penulis");
     await page.getByRole("button", { name: "Hapus semua metadata" }).click();
+    const clearMetaDialog = page.getByRole("dialog");
+    await expect(clearMetaDialog).toBeVisible();
+    await clearMetaDialog
+      .getByRole("button", { name: "Hapus Metadata" })
+      .click();
+    await expect(clearMetaDialog).toBeHidden();
+    await expect(
+      page.getByText("Seluruh metadata dokumen berhasil dibersihkan."),
+    ).toBeVisible();
 
     const { bytes: cleanedMetaBytes } = await downloadFromRelayBar(page);
     const cleanedDoc = await PDFDocument.load(cleanedMetaBytes);
@@ -620,9 +629,11 @@ test.describe("PDF Studio E2E", () => {
       "extract.pdf",
     );
     await expect(
-      page.getByText(
-        "Tidak ada gambar tertanam yang ditemukan pada dokumen PDF ini.",
-      ),
+      page
+        .getByText(
+          "Tidak ada gambar tertanam yang ditemukan pada dokumen PDF ini.",
+        )
+        .first(),
     ).toBeVisible();
 
     await page.getByRole("button", { name: /Keluar & Bersihkan Data/ }).click();
@@ -1215,5 +1226,213 @@ test.describe("PDF Studio E2E", () => {
     await expect(
       page.getByRole("heading", { name: "Buka Kunci PDF" }),
     ).toBeVisible();
+  });
+
+  test("10. Active document X delete, reusable ConfirmDialog, Sonner toasts, and Indonesian LPSE/PHO workflows", async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    const sampleDoc = await createTextPdf(["Halaman Satu", "Halaman Dua"]);
+
+    await page.goto("/");
+    await uploadPdf(
+      page.locator('input[type="file"]'),
+      sampleDoc,
+      "dokumen_lelang.pdf",
+    );
+    await expect(
+      page.getByText('"dokumen_lelang.pdf" siap diproses di semua alat.'),
+    ).toBeVisible();
+
+    await page.goto("/split");
+    await expect(page.getByText("Dokumen aktif tersedia")).toBeVisible();
+    const useActiveBtn = page.getByRole("button", {
+      name: "Gunakan dokumen aktif: dokumen_lelang.pdf",
+    });
+    await expect(useActiveBtn).toBeVisible();
+    const deleteActiveBtn = page.getByRole("button", {
+      name: "Hapus dokumen aktif",
+      exact: true,
+    });
+    await expect(deleteActiveBtn).toBeVisible();
+
+    await deleteActiveBtn.click();
+    const confirmDialog = page.getByRole("dialog");
+    await expect(confirmDialog).toBeVisible();
+    await confirmDialog.getByRole("button", { name: "Batal" }).click();
+    await expect(confirmDialog).toBeHidden();
+    await expect(useActiveBtn).toBeVisible();
+
+    await deleteActiveBtn.click();
+    await expect(confirmDialog).toBeVisible();
+    await confirmDialog
+      .getByRole("button", { name: "Hapus", exact: true })
+      .click();
+    await expect(confirmDialog).toBeHidden();
+    await expect(page.getByText("Dokumen aktif tersedia")).toHaveCount(0);
+    await expect(page.getByText("Dokumen aktif dihapus.")).toBeVisible();
+
+    await page.reload();
+    await expect(page.getByText("Dokumen aktif tersedia")).toHaveCount(0);
+
+    await page.goto("/merge");
+    await page
+      .getByRole("tab", { name: "Paket Dokumen (Lelang / PHO)" })
+      .click();
+    await uploadPdf(
+      page.getByLabel(/Unggah PDF untuk 01-ADM/),
+      await createTextPdf(["Dokumen Administrasi"]),
+      "adm.pdf",
+    );
+    await uploadPdf(
+      page.getByLabel(/Unggah PDF untuk 06-RAB/),
+      await createTextPdf(["Rencana Anggaran Biaya"]),
+      "rab.pdf",
+    );
+    await expect(
+      page.getByLabel("Tambahkan Halaman Daftar Isi (TOC)"),
+    ).toBeChecked();
+    await page.getByRole("button", { name: "Susun Paket Dokumen PDF" }).click();
+    await expect(page.getByLabel("Indikator Kepatuhan LPSE")).toContainText(
+      "Lolos",
+    );
+
+    const { bytes: packBytes } = await downloadFromRelayBar(page);
+    const packPages = await extractPdfPagesText(packBytes);
+    expect(packPages[0] ?? "").toContain("DAFTAR ISI PAKET DOKUMEN LELANG");
+    expect(packPages[0] ?? "").toContain("01-ADM");
+    expect(packPages[0] ?? "").toContain("LELANG-0001");
+
+    const titleBlockDoc = await PDFDocument.create();
+    const tbFont = await titleBlockDoc.embedFont(StandardFonts.Helvetica);
+    for (const entry of [
+      { no: "PC-W101", rev: "R2", mark: "W-01" },
+      { no: "PC-W102", rev: "R1", mark: "W-02" },
+    ]) {
+      const tbPage = titleBlockDoc.addPage([595, 842]);
+      tbPage.drawText(`NO. GAMBAR: ${entry.no}`, {
+        x: 380,
+        y: 140,
+        size: 10,
+        font: tbFont,
+      });
+      tbPage.drawText(`REV: ${entry.rev}`, {
+        x: 380,
+        y: 120,
+        size: 10,
+        font: tbFont,
+      });
+      tbPage.drawText(`PIECE MARK: ${entry.mark}`, {
+        x: 380,
+        y: 100,
+        size: 10,
+        font: tbFont,
+      });
+    }
+    const titleBlockPdf = Buffer.from(await titleBlockDoc.save());
+
+    await page.goto("/split");
+    await uploadPdf(
+      page.locator('input[type="file"]'),
+      titleBlockPdf,
+      "shop_drawing.pdf",
+    );
+    await page
+      .getByRole("button", { name: "Kop Gambar / Title Block (ZIP)" })
+      .click();
+    await page.getByRole("button", { name: "Pindai Kop Gambar" }).click();
+    await expect(page.getByLabel("Kode Gambar halaman 1")).toHaveValue(
+      "PC-W101",
+    );
+    await expect(page.getByLabel("Revisi halaman 1")).toHaveValue("R2");
+    await expect(page.getByLabel("Piece Mark halaman 1")).toHaveValue("W-01");
+
+    await page.getByRole("button", { name: "Batas Ukuran LPSE (ZIP)" }).click();
+    await page.getByRole("button", { name: "10 MB", exact: true }).click();
+    await page.getByRole("button", { name: "Pecah Batas LPSE (ZIP)" }).click();
+    const relayBar = page.getByRole("region", {
+      name: "Hasil proses dan estafet alat",
+    });
+    await expect(relayBar).toBeVisible();
+    await expect(relayBar.getByLabel("Nama file output")).toHaveValue(
+      /\.zip$/i,
+    );
+
+    await page.goto("/compress");
+    await uploadPdf(
+      page.locator('input[type="file"]'),
+      sampleDoc,
+      "compress_lpse.pdf",
+    );
+    await page.getByRole("button", { name: "Kompres PDF" }).click();
+    await expect(relayBar).toBeVisible({ timeout: 30_000 });
+    await expect(
+      page.getByText(/Lolos Syarat Unggah LPSE <= 10 MB/),
+    ).toBeVisible();
+    await expect(page.getByText(/Ukuran Hasil:.*MB/)).toBeVisible();
+
+    await page.goto("/ocr");
+    await uploadPdf(
+      page.locator('input[type="file"]'),
+      sampleDoc,
+      "ocr_precast.pdf",
+    );
+    await page
+      .getByRole("button", { name: /Tabel ke Spreadsheet \(\.csv\)/ })
+      .click();
+    const bbsPresetBtn = page.getByRole("button", {
+      name: /Pembesian \/ BBS \(SNI\)/,
+    });
+    const docketPresetBtn = page.getByRole("button", {
+      name: /Surat Jalan Beton Ready-Mix/,
+    });
+    await expect(bbsPresetBtn).toBeVisible();
+    await expect(docketPresetBtn).toBeVisible();
+    await bbsPresetBtn.click();
+    await expect(bbsPresetBtn).toHaveClass(/border-indigo-500/);
+    await docketPresetBtn.click();
+    await expect(docketPresetBtn).toHaveClass(/border-indigo-500/);
+
+    await page.goto("/edit");
+    await uploadPdf(
+      page.locator('input[type="file"]'),
+      sampleDoc,
+      "pho_punch.pdf",
+    );
+    const editOverlay = page.locator("canvas.cursor-crosshair");
+    await waitForCanvasSized(editOverlay);
+    await page.getByRole("button", { name: "Punch List" }).click();
+    await page.getByLabel(/Catatan temuan/).fill("Gompal sudut kolom");
+    const editBox = await editOverlay.boundingBox();
+    if (!editBox) {
+      throw new Error("Edit overlay canvas bounding box unavailable");
+    }
+    await editOverlay.click({
+      position: {
+        x: editBox.width * 0.4,
+        y: editBox.height * 0.4,
+      },
+    });
+    await expect(page.getByText("Total temuan Punch List: 1")).toBeVisible();
+    await page.getByRole("button", { name: "Terapkan ke PDF" }).click();
+    const { bytes: punchBytes } = await downloadFromRelayBar(page);
+    const punchPages = await extractPdfPagesText(punchBytes);
+    const lastPunchPage = punchPages[punchPages.length - 1] ?? "";
+    expect(lastPunchPage).toContain("REKAP DAFTAR CACAT / PUNCH LIST PHO");
+    expect(lastPunchPage).toContain("Gompal sudut kolom");
+
+    await page.goto("/watermark");
+    await page.getByRole("button", { name: "DOKUMEN PENAWARAN" }).click();
+    await expect(page.getByLabel("Teks Watermark")).toHaveValue(
+      "DOKUMEN PENAWARAN",
+    );
+
+    await page.goto("/header-footer");
+    await page.getByRole("button", { name: "Paket Lelang / Proyek" }).click();
+    await expect(page.getByLabel("Atas Kiri")).toHaveValue("{filename}");
+    await expect(page.getByLabel("Atas Kanan")).toHaveValue("{date}");
+    await expect(page.getByLabel("Bawah Tengah")).toHaveValue(
+      "Hal {page} dari {total}",
+    );
   });
 });

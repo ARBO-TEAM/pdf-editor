@@ -10,6 +10,7 @@ import {
 } from "react";
 import {
   clearAllLocalData,
+  clearSessionDraft,
   loadSessionDraft,
   saveSessionDraft,
 } from "../lib/storage";
@@ -100,6 +101,7 @@ export function ActiveDocumentProvider({ children }: { children: ReactNode }) {
   const clearActiveDocument = useCallback(() => {
     hasUserUpdatedRef.current = true;
     setActiveDocState(null);
+    clearSessionDraft().catch(() => {});
   }, []);
 
   const clearAllAndExit = useCallback(async () => {
