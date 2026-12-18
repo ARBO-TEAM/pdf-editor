@@ -1,0 +1,17 @@
+{
+  "name": "PDF Studio — Editor PDF Privat",
+  "short_name": "PDF Studio",
+  "description": "Editor PDF lokal di browser dengan redaksi permanen, enkripsi qpdf, N-up, tanda tangan, dan OCR offline.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#020617",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

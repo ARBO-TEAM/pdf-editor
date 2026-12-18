@@ -1,0 +1,151 @@
+@import "tailwindcss";
+
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+  --c-bg: #f6f5f1;
+  --c-rail: #efece6;
+  --c-surface: #ffffff;
+  --c-surface-alt: #e7e3da;
+  --c-border: #d4cfc5;
+  --c-border-strong: #b9b2a5;
+  --c-ink: #1c1f23;
+  --c-ink-soft: #333a42;
+  --c-ink-muted: #4a525d;
+  --c-accent: #2b5f5e;
+  --c-accent-hover: #224b4a;
+  --c-accent-soft: #e6efef;
+  --c-accent-ink: #2b5f5e;
+  --c-ok-bg: #e7f3ec;
+  --c-ok-ink: #1f5c3a;
+  --c-err-bg: #fcebeb;
+  --c-err-ink: #991b1b;
+  --c-err-solid: #991b1b;
+  --c-scroll: #c5bfb3;
+  --c-backdrop: rgb(28 31 35 / 0.45);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --c-bg: #14171a;
+  --c-rail: #181b1f;
+  --c-surface: #1c2024;
+  --c-surface-alt: #262b31;
+  --c-border: #2e343b;
+  --c-border-strong: #414954;
+  --c-ink: #eceff2;
+  --c-ink-soft: #cbd2d9;
+  --c-ink-muted: #a4adb8;
+  --c-accent: #2d6b69;
+  --c-accent-hover: #235553;
+  --c-accent-soft: #1d3232;
+  --c-accent-ink: #7fc0bd;
+  --c-ok-bg: #172e23;
+  --c-ok-ink: #7dd3a2;
+  --c-err-bg: #361c1c;
+  --c-err-ink: #fca5a5;
+  --c-err-solid: #991b1b;
+  --c-scroll: #3b424b;
+  --c-backdrop: rgb(10 12 15 / 0.72);
+}
+
+@theme inline {
+  --color-slate-950: var(--c-bg);
+  --color-slate-900: var(--c-surface);
+  --color-slate-800: var(--c-surface-alt);
+  --color-slate-700: var(--c-border-strong);
+  --color-slate-600: var(--c-border-strong);
+  --color-slate-500: var(--c-ink-muted);
+  --color-slate-400: var(--c-ink-muted);
+  --color-slate-300: var(--c-ink-soft);
+  --color-slate-200: var(--c-ink);
+  --color-slate-100: var(--c-ink);
+
+  --color-indigo-950: var(--c-accent-soft);
+  --color-indigo-600: var(--c-accent-hover);
+  --color-indigo-500: var(--c-accent);
+  --color-indigo-400: var(--c-accent-ink);
+  --color-indigo-300: var(--c-accent-ink);
+  --color-indigo-200: var(--c-accent-ink);
+  --color-indigo-100: var(--c-ink);
+
+  --color-emerald-500: var(--c-ok-ink);
+  --color-emerald-400: var(--c-ok-ink);
+  --color-emerald-300: var(--c-ok-ink);
+
+  --color-rose-600: var(--c-err-solid);
+  --color-rose-500: var(--c-err-ink);
+  --color-rose-400: var(--c-err-ink);
+  --color-rose-300: var(--c-err-ink);
+}
+
+body {
+  background-color: var(--c-bg);
+  color: var(--c-ink);
+  font-family:
+    "Segoe UI",
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    Roboto,
+    sans-serif;
+}
+
+@layer base {
+  a[href],
+  button:not(:disabled),
+  summary,
+  select:not(:disabled),
+  label[for],
+  input[type="checkbox"]:not(:disabled),
+  input[type="radio"]:not(:disabled),
+  [role="button"] {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  select:disabled,
+  input:disabled {
+    cursor: not-allowed;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--c-accent-ink);
+    outline-offset: 2px;
+  }
+}
+
+dialog::backdrop {
+  background: var(--c-backdrop);
+  backdrop-filter: blur(4px);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--c-scroll) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: var(--c-scroll);
+  border-radius: 9999px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

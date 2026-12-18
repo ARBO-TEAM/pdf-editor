@@ -1,0 +1,469 @@
+import {
+  ArrowLeftRight,
+  ClipboardList,
+  Columns2,
+  Crop,
+  Eye,
+  EyeOff,
+  FileCheck,
+  FileText,
+  Hash,
+  Home,
+  Layers,
+  Layers2,
+  LayoutGrid,
+  Lock,
+  LogOut,
+  Menu,
+  Minimize2,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelTop,
+  Pencil,
+  PenTool,
+  Scaling,
+  ScanText,
+  Scissors,
+  Search,
+  ShieldCheck,
+  Stamp,
+  Sun,
+  Tags,
+  Trash2,
+  Unlock,
+  X,
+} from "lucide-react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { useActiveDocument } from "../context/ActiveDocumentContext";
+import { APP_ROUTES, findRoute, SIDEBAR_GROUPS } from "../routes";
+import { CommandPalette } from "./CommandPalette";
+
+type ThemeMode = "light" | "dark";
+
+const THEME_STORAGE_KEY = "pdf-studio-theme";
+
+const ROUTE_ICONS: Record<string, typeof FileText> = {
+  "/": Home,
+  "/viewer": Eye,
+  "/compare": Columns2,
+  "/merge": Layers,
+  "/split": Scissors,
+  "/organize": LayoutGrid,
+  "/crop": Crop,
+  "/resize": Scaling,
+  "/edit": Pencil,
+  "/sign": PenTool,
+  "/header-footer": PanelTop,
+  "/page-numbers": Hash,
+  "/watermark": Stamp,
+  "/fill-form": ClipboardList,
+  "/redact": EyeOff,
+  "/protect": Lock,
+  "/unlock": Unlock,
+  "/metadata": Tags,
+  "/compress": Minimize2,
+  "/flatten": Layers2,
+  "/convert": ArrowLeftRight,
+  "/ocr": ScanText,
+};
+
+function getInitialTheme(): ThemeMode {
+  if (typeof document !== "undefined") {
+    const attr = document.documentElement.getAttribute("data-theme");
+    if (attr === "dark" || attr === "light") {
+      return attr;
+    }
+  }
+  if (typeof localStorage !== "undefined") {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === "dark" || saved === "light") {
+      return saved;
+    }
+  }
+  return "light";
+}
+
+export interface AppShellProps {
+  children: ReactNode;
+}
+
+export function AppShell({ children }: AppShellProps) {
+  const { activeDoc, currentPath, navigate, clearAllAndExit } =
+    useActiveDocument();
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [isCollapsed, setIsCollapsed] = useState(false);
+  const [isPaletteOpen, setIsPaletteOpen] = useState(false);
+  const [isClearing, setIsClearing] = useState(false);
+  const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
+  const exitDialogRef = useRef<HTMLDialogElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+
+  const currentRoute = useMemo(() => findRoute(currentPath), [currentPath]);
+
+  const groupedRoutes = useMemo(
+    () =>
+      SIDEBAR_GROUPS.map((group) => ({
+        group,
+        routes: APP_ROUTES.filter((route) => route.group === group),
+      })),
+    [],
+  );
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      return;
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setIsPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isSidebarOpen) {
+      return;
+    }
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setIsSidebarOpen(false);
+        menuButtonRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", handleEscape);
+    return () => {
+      window.removeEventListener("keydown", handleEscape);
+    };
+  }, [isSidebarOpen]);
+
+  const handleNavigate = (path: string) => {
+    navigate(path);
+    setIsSidebarOpen(false);
+  };
+
+  const closeMobileSidebar = () => {
+    setIsSidebarOpen(false);
+    menuButtonRef.current?.focus();
+  };
+
+  const openExitDialog = () => {
+    exitDialogRef.current?.showModal();
+  };
+
+  const closeExitDialog = () => {
+    exitDialogRef.current?.close();
+  };
+
+  const handleConfirmExit = async () => {
+    setIsClearing(true);
+    try {
+      await clearAllAndExit();
+      closeExitDialog();
+      setIsSidebarOpen(false);
+    } finally {
+      setIsClearing(false);
+    }
+  };
+
+  const isLightTheme = theme === "light";
+
+  return (
+    <div className="flex min-h-screen bg-[var(--c-bg)] text-[var(--c-ink)]">
+      {isSidebarOpen && (
+        <button
+          type="button"
+          aria-label="Tutup menu samping"
+          onClick={closeMobileSidebar}
+          className="fixed inset-0 z-30 bg-[var(--c-backdrop)] lg:hidden"
+        />
+      )}
+
+      <aside
+        className={`fixed inset-y-0 left-0 z-40 flex w-64 shrink-0 flex-col border-r border-[var(--c-border)] bg-[var(--c-rail)] transition-[transform,width] duration-200 lg:static lg:translate-x-0 ${
+          isCollapsed ? "lg:w-16" : "lg:w-64"
+        } ${isSidebarOpen ? "translate-x-0" : "-translate-x-full"}`}
+      >
+        <div
+          className={`flex h-14 items-center border-b border-[var(--c-border)] ${
+            isCollapsed
+              ? "justify-between px-4 lg:justify-center lg:px-2"
+              : "justify-between px-4"
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => handleNavigate("/")}
+            title="PDF Studio"
+            className="flex items-center gap-2.5 text-left"
+          >
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--c-accent-soft)] text-[var(--c-accent-ink)]">
+              <ShieldCheck className="h-4 w-4" />
+            </span>
+            <div className={isCollapsed ? "lg:hidden" : ""}>
+              <span className="block text-sm font-semibold tracking-tight text-[var(--c-ink)]">
+                PDF Studio
+              </span>
+              <span className="block text-xs text-[var(--c-ink-muted)]">
+                Privat · Offline
+              </span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={closeMobileSidebar}
+            aria-label="Tutup sidebar"
+            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-[var(--c-ink-muted)] hover:bg-[var(--c-surface-alt)] hover:text-[var(--c-ink)] lg:hidden"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <nav
+          className="flex-1 space-y-4 overflow-y-auto px-2.5 py-4"
+          aria-label="Navigasi alat PDF"
+        >
+          {groupedRoutes.map(({ group, routes }, groupIndex) => (
+            <div
+              key={group}
+              className={
+                groupIndex > 0 && isCollapsed
+                  ? "lg:border-t lg:border-[var(--c-border)] lg:pt-3"
+                  : ""
+              }
+            >
+              <h2
+                className={
+                  isCollapsed
+                    ? "mb-1.5 px-2.5 text-xs font-semibold tracking-wider text-[var(--c-ink-muted)] lg:sr-only"
+                    : "mb-1.5 px-2.5 text-xs font-semibold tracking-wider text-[var(--c-ink-muted)]"
+                }
+              >
+                {group}
+              </h2>
+              <ul className="space-y-0.5">
+                {routes.map((route) => {
+                  const isActive = currentPath === route.path;
+                  const RouteIcon = ROUTE_ICONS[route.path] ?? FileCheck;
+                  return (
+                    <li key={route.path}>
+                      <button
+                        type="button"
+                        onClick={() => handleNavigate(route.path)}
+                        title={route.label}
+                        className={`flex min-h-11 w-full items-center rounded-lg py-2 text-left text-sm transition-colors lg:min-h-0 lg:py-1.5 ${
+                          isCollapsed
+                            ? "gap-2.5 px-2.5 lg:justify-center lg:px-0"
+                            : "gap-2.5 px-2.5"
+                        } ${
+                          isActive
+                            ? "bg-[var(--c-accent-soft)] font-medium text-[var(--c-accent-ink)] ring-1 ring-[var(--c-accent)]/30"
+                            : "text-[var(--c-ink-soft)] hover:bg-[var(--c-surface-alt)] hover:text-[var(--c-ink)]"
+                        }`}
+                      >
+                        <RouteIcon
+                          className="h-4 w-4 shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span
+                          className={
+                            isCollapsed ? "truncate lg:sr-only" : "truncate"
+                          }
+                        >
+                          {route.label}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ))}
+        </nav>
+
+        <div className="border-t border-[var(--c-border)] p-2.5">
+          <button
+            type="button"
+            onClick={openExitDialog}
+            title="Keluar & Bersihkan Data"
+            className={`flex min-h-11 w-full items-center rounded-lg py-2 text-sm font-medium text-[var(--c-err-ink)] transition-colors hover:bg-[var(--c-err-bg)] lg:min-h-0 lg:py-2 ${
+              isCollapsed
+                ? "gap-2.5 px-2.5 lg:justify-center lg:px-0"
+                : "gap-2.5 px-2.5"
+            }`}
+          >
+            <LogOut className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className={isCollapsed ? "lg:sr-only" : ""}>
+              Keluar &amp; Bersihkan Data
+            </span>
+          </button>
+        </div>
+      </aside>
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-2 border-b border-[var(--c-border)] bg-[var(--c-bg)] px-3 sm:gap-3 sm:px-6">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
+            <button
+              ref={menuButtonRef}
+              type="button"
+              onClick={() => setIsSidebarOpen(true)}
+              aria-label="Buka menu navigasi"
+              aria-expanded={isSidebarOpen}
+              className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] text-[var(--c-ink-soft)] hover:bg-[var(--c-surface-alt)] lg:hidden"
+            >
+              <Menu className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsCollapsed((prev) => !prev)}
+              aria-expanded={!isCollapsed}
+              aria-label={isCollapsed ? "Perluas sidebar" : "Ciutkan sidebar"}
+              title={isCollapsed ? "Perluas sidebar" : "Ciutkan sidebar"}
+              className="hidden h-9 w-9 items-center justify-center rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] text-[var(--c-ink-soft)] transition-colors hover:bg-[var(--c-surface-alt)] hover:text-[var(--c-ink)] lg:inline-flex"
+            >
+              {isCollapsed ? (
+                <PanelLeftOpen className="h-4 w-4" />
+              ) : (
+                <PanelLeftClose className="h-4 w-4" />
+              )}
+            </button>
+            <div className="min-w-0">
+              {currentPath === "/" ? (
+                <p className="truncate text-sm font-semibold text-[var(--c-ink)] sm:text-base">
+                  {currentRoute?.label ?? "Beranda"}
+                </p>
+              ) : (
+                <h1 className="truncate text-sm font-semibold text-[var(--c-ink)] sm:text-base">
+                  {currentRoute?.label ?? "Halaman Tidak Ditemukan"}
+                </h1>
+              )}
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            {activeDoc && (
+              <button
+                type="button"
+                onClick={() => handleNavigate("/viewer")}
+                title={`Dokumen aktif: ${activeDoc.name}`}
+                className="flex max-w-28 items-center gap-1.5 rounded-full border border-[var(--c-accent)]/30 bg-[var(--c-accent-soft)] px-2.5 py-1.5 text-xs font-medium text-[var(--c-accent-ink)] transition-colors hover:bg-[var(--c-surface-alt)] sm:max-w-64 sm:gap-2 sm:px-3"
+              >
+                <FileText className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{activeDoc.name}</span>
+                {activeDoc.pageCount !== undefined && (
+                  <span className="hidden shrink-0 text-xs opacity-80 sm:inline">
+                    {activeDoc.pageCount} hal
+                  </span>
+                )}
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() =>
+                setTheme((prev) => (prev === "light" ? "dark" : "light"))
+              }
+              aria-label={
+                isLightTheme ? "Ubah ke mode gelap" : "Ubah ke mode terang"
+              }
+              title={
+                isLightTheme ? "Ubah ke mode gelap" : "Ubah ke mode terang"
+              }
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] text-[var(--c-ink-soft)] transition-colors hover:bg-[var(--c-surface-alt)] hover:text-[var(--c-ink)]"
+            >
+              {isLightTheme ? (
+                <Moon className="h-4 w-4" />
+              ) : (
+                <Sun className="h-4 w-4" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsPaletteOpen(true)}
+              className="flex h-9 items-center gap-2 rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] px-3 text-xs text-[var(--c-ink-soft)] transition-colors hover:border-[var(--c-border-strong)] hover:bg-[var(--c-surface-alt)] hover:text-[var(--c-ink)]"
+            >
+              <Search className="h-3.5 w-3.5 text-[var(--c-ink-muted)]" />
+              <span className="hidden sm:inline">Cari alat...</span>
+              <kbd className="rounded bg-[var(--c-surface-alt)] px-1.5 py-0.5 font-mono text-xs text-[var(--c-ink-muted)]">
+                Ctrl+K
+              </kbd>
+            </button>
+          </div>
+        </header>
+
+        <main className="mx-auto w-full max-w-6xl flex-1 p-4 sm:p-6 lg:p-8">
+          {children}
+        </main>
+      </div>
+
+      <CommandPalette
+        open={isPaletteOpen}
+        onClose={() => setIsPaletteOpen(false)}
+      />
+
+      <dialog
+        ref={exitDialogRef}
+        onCancel={(e) => {
+          e.preventDefault();
+          closeExitDialog();
+        }}
+        onClick={(e) => {
+          if (e.target === exitDialogRef.current) {
+            closeExitDialog();
+          }
+        }}
+        aria-label="Konfirmasi hapus data lokal"
+        className="m-auto w-full max-w-md rounded-2xl border border-[var(--c-border)] bg-[var(--c-surface)] p-6 text-[var(--c-ink)] shadow-xl"
+      >
+        <div className="flex items-start gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--c-err-bg)] text-[var(--c-err-ink)]">
+            <Trash2 className="h-5 w-5" />
+          </span>
+          <div>
+            <h2 className="text-base font-semibold text-[var(--c-ink)]">
+              Hapus seluruh data lokal &amp; keluar?
+            </h2>
+            <p className="mt-1.5 text-sm text-[var(--c-ink-muted)]">
+              Tindakan ini akan menghapus draft sesi dokumen aktif, anotasi
+              sementara, serta seluruh tanda tangan tersimpan dari penyimpanan
+              lokal browser (IndexedDB).
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-6 flex items-center justify-end gap-2.5">
+          <button
+            type="button"
+            onClick={closeExitDialog}
+            disabled={isClearing}
+            className="rounded-lg border border-[var(--c-border-strong)] bg-[var(--c-surface-alt)] px-4 py-2 text-sm font-medium text-[var(--c-ink)] hover:opacity-90 disabled:opacity-50"
+          >
+            Batal
+          </button>
+          <button
+            type="button"
+            onClick={handleConfirmExit}
+            disabled={isClearing}
+            className="rounded-lg bg-[var(--c-err-solid)] px-4 py-2 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"
+          >
+            {isClearing ? "Menghapus..." : "Hapus & Keluar"}
+          </button>
+        </div>
+      </dialog>
+    </div>
+  );
+}

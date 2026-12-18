@@ -1,0 +1,555 @@
+import {
+  AlertCircle,
+  ChevronLeft,
+  ChevronRight,
+  Eraser,
+  EyeOff,
+  Loader2,
+  Trash2,
+} from "lucide-react";
+import { PDFDocument } from "pdf-lib";
+import type * as pdfjsLib from "pdfjs-dist";
+import { type PointerEvent, useEffect, useMemo, useRef, useState } from "react";
+import { OutputRelayBar } from "../components/OutputRelayBar";
+import { PdfDropzone } from "../components/PdfDropzone";
+import type { ActiveDocument } from "../context/ActiveDocumentContext";
+import { loadPdfDocument, renderPageToCanvas } from "../lib/pdf-worker";
+
+interface RedactBox {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+interface DragState {
+  startX: number;
+  startY: number;
+  currentX: number;
+  currentY: number;
+}
+
+function clamp01(value: number): number {
+  return Math.min(1, Math.max(0, value));
+}
+
+function normalizeRect(drag: DragState): {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+} {
+  const x = Math.min(drag.startX, drag.currentX);
+  const y = Math.min(drag.startY, drag.currentY);
+  const w = Math.abs(drag.currentX - drag.startX);
+  const h = Math.abs(drag.currentY - drag.startY);
+  return { x, y, w, h };
+}
+
+async function canvasToPngBytes(
+  canvas: HTMLCanvasElement,
+): Promise<Uint8Array> {
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob((result) => {
+      if (result) {
+        resolve(result);
+      } else {
+        reject(new Error("Gagal mengonversi halaman ke PNG"));
+      }
+    }, "image/png");
+  });
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
+export function RedactPage() {
+  const [sourceDoc, setSourceDoc] = useState<{
+    name: string;
+    buffer: ArrayBuffer;
+    pageCount: number;
+  } | null>(null);
+  const [pdfProxy, setPdfProxy] = useState<pdfjsLib.PDFDocumentProxy | null>(
+    null,
+  );
+  const [currentPage, setCurrentPage] = useState(1);
+  const [boxesByPage, setBoxesByPage] = useState<Record<number, RedactBox[]>>(
+    {},
+  );
+  const [dragState, setDragState] = useState<DragState | null>(null);
+  const [isRendering, setIsRendering] = useState(false);
+  const [isApplying, setIsApplying] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [outputBytes, setOutputBytes] = useState<Uint8Array | null>(null);
+
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
+
+  const loadBuffer = async (name: string, buffer: ArrayBuffer) => {
+    setErrorMsg(null);
+    setOutputBytes(null);
+    setBoxesByPage({});
+    setCurrentPage(1);
+    setIsRendering(true);
+    try {
+      const proxy = await loadPdfDocument(buffer);
+      setPdfProxy(proxy);
+      setSourceDoc({ name, buffer, pageCount: proxy.numPages });
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Gagal memuat dokumen PDF.",
+      );
+      setPdfProxy(null);
+      setSourceDoc(null);
+    } finally {
+      setIsRendering(false);
+    }
+  };
+
+  const handleFilesSelected = async (files: File[]) => {
+    const file = files[0];
+    if (!file) return;
+    const buffer = await file.arrayBuffer();
+    await loadBuffer(file.name, buffer);
+  };
+
+  const handleUseActiveDoc = async (doc: ActiveDocument) => {
+    await loadBuffer(doc.name, doc.buffer);
+  };
+
+  useEffect(() => {
+    if (!pdfProxy || !canvasRef.current) return;
+    let cancelled = false;
+    setIsRendering(true);
+
+    renderPageToCanvas(pdfProxy, currentPage, canvasRef.current, 1.5)
+      .catch((err) => {
+        if (!cancelled) {
+          setErrorMsg(
+            err instanceof Error ? err.message : "Gagal merender halaman.",
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsRendering(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [pdfProxy, currentPage]);
+
+  const currentBoxes = boxesByPage[currentPage] ?? [];
+
+  const totalBoxes = useMemo(
+    () =>
+      Object.values(boxesByPage).reduce((sum, list) => sum + list.length, 0),
+    [boxesByPage],
+  );
+
+  const allBoxesFlat = useMemo(() => {
+    const items: Array<{ page: number; box: RedactBox; index: number }> = [];
+    const pages = Object.keys(boxesByPage)
+      .map(Number)
+      .sort((a, b) => a - b);
+    for (const page of pages) {
+      const list = boxesByPage[page] ?? [];
+      list.forEach((box, idx) => {
+        items.push({ page, box, index: idx + 1 });
+      });
+    }
+    return items;
+  }, [boxesByPage]);
+
+  const getRelativeCoords = (e: PointerEvent<HTMLDivElement>) => {
+    const rect = overlayRef.current?.getBoundingClientRect();
+    if (!rect || rect.width === 0 || rect.height === 0) {
+      return { x: 0, y: 0 };
+    }
+    return {
+      x: clamp01((e.clientX - rect.left) / rect.width),
+      y: clamp01((e.clientY - rect.top) / rect.height),
+    };
+  };
+
+  const handlePointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (isRendering || isApplying) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const { x, y } = getRelativeCoords(e);
+    setDragState({ startX: x, startY: y, currentX: x, currentY: y });
+  };
+
+  const handlePointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    if (!dragState) return;
+    const { x, y } = getRelativeCoords(e);
+    setDragState((prev) =>
+      prev ? { ...prev, currentX: x, currentY: y } : null,
+    );
+  };
+
+  const handlePointerUp = () => {
+    if (!dragState) return;
+    const rect = normalizeRect(dragState);
+    setDragState(null);
+
+    if (rect.w < 0.008 || rect.h < 0.008) {
+      return;
+    }
+
+    const newBox: RedactBox = {
+      id: `${currentPage}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      ...rect,
+    };
+
+    setBoxesByPage((prev) => ({
+      ...prev,
+      [currentPage]: [...(prev[currentPage] ?? []), newBox],
+    }));
+    setOutputBytes(null);
+  };
+
+  const removeBox = (page: number, id: string) => {
+    setBoxesByPage((prev) => {
+      const nextList = (prev[page] ?? []).filter((b) => b.id !== id);
+      const next = { ...prev };
+      if (nextList.length === 0) {
+        delete next[page];
+      } else {
+        next[page] = nextList;
+      }
+      return next;
+    });
+    setOutputBytes(null);
+  };
+
+  const clearCurrentPageBoxes = () => {
+    setBoxesByPage((prev) => {
+      const next = { ...prev };
+      delete next[currentPage];
+      return next;
+    });
+    setOutputBytes(null);
+  };
+
+  const handleApplyRedaction = async () => {
+    if (!sourceDoc || !pdfProxy || totalBoxes === 0) return;
+
+    setIsApplying(true);
+    setProgress(0);
+    setErrorMsg(null);
+    setOutputBytes(null);
+
+    try {
+      const srcPdf = await PDFDocument.load(sourceDoc.buffer.slice(0));
+      const outPdf = await PDFDocument.create();
+      const numPages = sourceDoc.pageCount;
+
+      for (let pageNum = 1; pageNum <= numPages; pageNum++) {
+        const boxes = boxesByPage[pageNum] ?? [];
+
+        if (boxes.length === 0) {
+          const [copied] = await outPdf.copyPages(srcPdf, [pageNum - 1]);
+          if (copied) {
+            outPdf.addPage(copied);
+          }
+        } else {
+          const offscreen = document.createElement("canvas");
+          await renderPageToCanvas(pdfProxy, pageNum, offscreen, 2.0);
+          const ctx = offscreen.getContext("2d");
+          if (!ctx) {
+            throw new Error("Konteks kanvas 2D tidak tersedia.");
+          }
+
+          ctx.fillStyle = "#000000";
+          for (const box of boxes) {
+            ctx.fillRect(
+              box.x * offscreen.width,
+              box.y * offscreen.height,
+              box.w * offscreen.width,
+              box.h * offscreen.height,
+            );
+          }
+
+          const pngBytes = await canvasToPngBytes(offscreen);
+          const embeddedPng = await outPdf.embedPng(pngBytes);
+          const origPage = srcPdf.getPage(pageNum - 1);
+          const { width, height } = origPage.getSize();
+          const newPage = outPdf.addPage([width, height]);
+          newPage.drawImage(embeddedPng, { x: 0, y: 0, width, height });
+        }
+
+        setProgress(Math.round((pageNum / numPages) * 100));
+      }
+
+      const saved = await outPdf.save();
+      setOutputBytes(saved);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : "Gagal menerapkan redaksi permanen.",
+      );
+    } finally {
+      setIsApplying(false);
+    }
+  };
+
+  const activeDragRect = dragState ? normalizeRect(dragState) : null;
+
+  return (
+    <div className="space-y-6">
+      <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+        <div className="flex items-start gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-500/15 text-indigo-400">
+            <EyeOff className="h-5 w-5" />
+          </span>
+          <div>
+            <h2 className="text-base font-semibold text-slate-100">
+              Redaksi Permanen
+            </h2>
+            <p className="mt-1 text-sm text-slate-400">
+              Seret pada halaman untuk menandai area sensitif. Halaman yang
+              disensor akan dirasterisasi ulang (2x DPI) dengan blok hitam
+              permanen sehingga teks di bawahnya terhapus total, sedangkan
+              halaman tanpa redaksi tetap dipertahankan sebagai vektor.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {!sourceDoc ? (
+        <PdfDropzone
+          onFilesSelected={handleFilesSelected}
+          onUseActiveDoc={handleUseActiveDoc}
+          label="Pilih atau seret file PDF untuk disensor"
+        />
+      ) : (
+        <div className="space-y-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/80 px-4 py-3">
+            <div className="min-w-0">
+              <p className="truncate text-sm font-semibold text-slate-100">
+                {sourceDoc.name}
+              </p>
+              <p className="text-xs text-slate-400">
+                {sourceDoc.pageCount} halaman · {totalBoxes} kotak redaksi
+                ditandai
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setSourceDoc(null);
+                setPdfProxy(null);
+                setBoxesByPage({});
+                setOutputBytes(null);
+              }}
+              className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+            >
+              Ganti File
+            </button>
+          </div>
+
+          <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
+            <div className="space-y-3">
+              <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/80 px-3 py-2">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={currentPage <= 1 || isRendering}
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    className="rounded-lg border border-slate-700 bg-slate-800 p-1.5 text-slate-200 hover:bg-slate-700 disabled:opacity-40"
+                    aria-label="Halaman sebelumnya"
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                  </button>
+                  <span className="text-xs font-medium text-slate-200">
+                    Halaman {currentPage} / {sourceDoc.pageCount}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={currentPage >= sourceDoc.pageCount || isRendering}
+                    onClick={() =>
+                      setCurrentPage((p) =>
+                        Math.min(sourceDoc.pageCount, p + 1),
+                      )
+                    }
+                    className="rounded-lg border border-slate-700 bg-slate-800 p-1.5 text-slate-200 hover:bg-slate-700 disabled:opacity-40"
+                    aria-label="Halaman berikutnya"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </div>
+
+                {currentBoxes.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={clearCurrentPageBoxes}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-300 hover:border-rose-500/40 hover:text-rose-300"
+                  >
+                    <Eraser className="h-3.5 w-3.5" />
+                    <span>Bersihkan Halaman</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="relative overflow-auto rounded-2xl border border-slate-800 bg-slate-950 p-4">
+                <div className="relative mx-auto inline-block select-none">
+                  <canvas
+                    ref={canvasRef}
+                    className="block max-w-full rounded shadow-lg"
+                  />
+                  <div
+                    ref={overlayRef}
+                    onPointerDown={handlePointerDown}
+                    onPointerMove={handlePointerMove}
+                    onPointerUp={handlePointerUp}
+                    className="absolute inset-0 cursor-crosshair touch-none"
+                  >
+                    {currentBoxes.map((box, idx) => (
+                      <div
+                        key={box.id}
+                        style={{
+                          left: `${box.x * 100}%`,
+                          top: `${box.y * 100}%`,
+                          width: `${box.w * 100}%`,
+                          height: `${box.h * 100}%`,
+                        }}
+                        className="group absolute border border-rose-400/80 bg-black/90"
+                      >
+                        <span className="absolute -top-5 left-0 rounded bg-rose-600 px-1.5 py-0.5 text-[10px] font-semibold text-white opacity-90">
+                          #{idx + 1}
+                        </span>
+                      </div>
+                    ))}
+
+                    {activeDragRect && (
+                      <div
+                        style={{
+                          left: `${activeDragRect.x * 100}%`,
+                          top: `${activeDragRect.y * 100}%`,
+                          width: `${activeDragRect.w * 100}%`,
+                          height: `${activeDragRect.h * 100}%`,
+                        }}
+                        className="absolute border-2 border-dashed border-indigo-400 bg-black/70"
+                      />
+                    )}
+                  </div>
+
+                  {isRendering && (
+                    <div className="absolute inset-0 flex items-center justify-center bg-slate-950/60">
+                      <Loader2 className="h-6 w-6 animate-spin text-indigo-400" />
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <aside className="flex flex-col justify-between gap-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-semibold text-slate-100">
+                    Daftar Kotak Redaksi
+                  </h3>
+                  <span className="rounded-full bg-slate-800 px-2 py-0.5 text-xs text-slate-300">
+                    {totalBoxes}
+                  </span>
+                </div>
+
+                {allBoxesFlat.length === 0 ? (
+                  <p className="rounded-xl border border-dashed border-slate-800 p-4 text-center text-xs text-slate-400">
+                    Belum ada area yang ditandai. Klik dan seret di atas halaman
+                    PDF untuk menambahkan kotak redaksi.
+                  </p>
+                ) : (
+                  <ul className="max-h-80 space-y-2 overflow-y-auto pr-1">
+                    {allBoxesFlat.map(({ page, box, index }) => (
+                      <li
+                        key={box.id}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950/80 px-3 py-2 text-xs"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setCurrentPage(page)}
+                          className="text-left text-slate-200 hover:text-indigo-300"
+                        >
+                          <span className="font-semibold">Hal. {page}</span> ·
+                          Kotak #{index}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeBox(page, box.id)}
+                          aria-label={`Hapus kotak redaksi halaman ${page} nomor ${index}`}
+                          className="rounded p-1 text-slate-400 hover:bg-rose-500/15 hover:text-rose-400"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              <div className="space-y-3 border-t border-slate-800 pt-4">
+                {isApplying && (
+                  <div className="space-y-1.5">
+                    <div className="flex justify-between text-xs text-slate-300">
+                      <span>Menerapkan redaksi...</span>
+                      <span>{progress}%</span>
+                    </div>
+                    <div className="h-2 overflow-hidden rounded-full bg-slate-800">
+                      <div
+                        className="h-full bg-indigo-500 transition-all"
+                        style={{ width: `${progress}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  disabled={totalBoxes === 0 || isApplying}
+                  onClick={handleApplyRedaction}
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-500 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-600 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {isApplying ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <span>Memproses...</span>
+                    </>
+                  ) : (
+                    <>
+                      <EyeOff className="h-4 w-4" />
+                      <span>Terapkan Redaksi Permanen</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </aside>
+          </div>
+
+          {errorMsg && (
+            <div
+              role="alert"
+              className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-300"
+            >
+              <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
+
+          {outputBytes && (
+            <OutputRelayBar
+              outputBytes={outputBytes}
+              sourceName={sourceDoc.name}
+              defaultSuffix="redacted"
+              pageCount={sourceDoc.pageCount}
+              currentTool="/redact"
+            />
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

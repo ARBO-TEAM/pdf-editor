@@ -1,0 +1,787 @@
+import {
+  AlertCircle,
+  Calendar,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Loader2,
+  PenTool,
+  Plus,
+  Trash2,
+  Type,
+  Upload,
+} from "lucide-react";
+import {
+  type ChangeEvent,
+  type MouseEvent,
+  type PointerEvent,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
+import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
+import type * as pdfjsLib from "pdfjs-dist";
+import { OutputRelayBar } from "../components/OutputRelayBar";
+import { PdfDropzone } from "../components/PdfDropzone";
+import {
+  type ActiveDocument,
+  useActiveDocument,
+} from "../context/ActiveDocumentContext";
+import { loadPdfDocument, renderPageToCanvas } from "../lib/pdf-worker";
+import {
+  deleteSignature,
+  listSignatures,
+  type SavedSignature,
+  saveSignature,
+} from "../lib/storage";
+
+type SignatureTab = "draw" | "upload" | "type";
+
+const MAX_SAVED_SIGNATURES = 8;
+
+function dataUrlToUint8Array(dataUrl: string): Uint8Array {
+  const parts = dataUrl.split(",");
+  const base64 = parts[1] ?? "";
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function formatDateStamp(): string {
+  return new Date().toLocaleDateString("id-ID", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+export function SignPage() {
+  const { activeDoc, setActiveDocument } = useActiveDocument();
+  const [docState, setDocState] = useState<{
+    name: string;
+    buffer: ArrayBuffer;
+  } | null>(null);
+  const [pdfProxy, setPdfProxy] = useState<pdfjsLib.PDFDocumentProxy | null>(
+    null,
+  );
+  const [numPages, setNumPages] = useState(0);
+  const [currentPage, setCurrentPage] = useState(1);
+
+  const [activeTab, setActiveTab] = useState<SignatureTab>("draw");
+  const [sigKind, setSigKind] = useState<"signature" | "initial">("signature");
+  const [sigName, setSigName] = useState("Tanda Tangan Utama");
+  const [penColor, setPenColor] = useState("#0f172a");
+  const [typedText, setTypedText] = useState("Budi Santoso");
+  const [uploadedDataUrl, setUploadedDataUrl] = useState<string | null>(null);
+  const [activeDataUrl, setActiveDataUrl] = useState<string | null>(null);
+
+  const [savedList, setSavedList] = useState<SavedSignature[]>([]);
+  const [includeDateStamp, setIncludeDateStamp] = useState(true);
+  const [placement, setPlacement] = useState<{
+    page: number;
+    nx: number;
+    ny: number;
+  } | null>(null);
+  const [sigWidthPt, setSigWidthPt] = useState(160);
+
+  const [isLoadingDoc, setIsLoadingDoc] = useState(false);
+  const [isEmbedding, setIsEmbedding] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [outputBytes, setOutputBytes] = useState<Uint8Array | null>(null);
+
+  const drawCanvasRef = useRef<HTMLCanvasElement>(null);
+  const isDrawingRef = useRef(false);
+  const pageCanvasRef = useRef<HTMLCanvasElement>(null);
+
+  const sigNameId = useId();
+  const typedTextId = useId();
+  const uploadInputId = useId();
+  const widthSliderId = useId();
+  const dateToggleId = useId();
+
+  const refreshSaved = useCallback(async () => {
+    try {
+      const items = await listSignatures();
+      setSavedList(items);
+    } catch {
+      setSavedList([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshSaved();
+  }, [refreshSaved]);
+
+  const loadPdf = useCallback(async (name: string, buffer: ArrayBuffer) => {
+    setIsLoadingDoc(true);
+    setErrorMsg(null);
+    setOutputBytes(null);
+    try {
+      const proxy = await loadPdfDocument(buffer);
+      setPdfProxy(proxy);
+      setNumPages(proxy.numPages);
+      setCurrentPage(1);
+      setDocState({ name, buffer });
+      setPlacement(null);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Gagal memuat PDF.");
+    } finally {
+      setIsLoadingDoc(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!pdfProxy || !pageCanvasRef.current) return;
+    let cancelled = false;
+    const render = async () => {
+      try {
+        if (!pageCanvasRef.current) return;
+        await renderPageToCanvas(
+          pdfProxy,
+          currentPage,
+          pageCanvasRef.current,
+          1.25,
+        );
+      } catch (err) {
+        if (!cancelled) {
+          setErrorMsg(
+            err instanceof Error ? err.message : "Gagal merender halaman.",
+          );
+        }
+      }
+    };
+    void render();
+    return () => {
+      cancelled = true;
+    };
+  }, [pdfProxy, currentPage]);
+
+  const handleFilesSelected = async (files: File[]) => {
+    const file = files[0];
+    if (!file) return;
+    const buffer = await file.arrayBuffer();
+    setActiveDocument({ name: file.name, buffer, lastTool: "/sign" });
+    await loadPdf(file.name, buffer);
+  };
+
+  const handleUseActiveDoc = async (doc: ActiveDocument) => {
+    await loadPdf(doc.name, doc.buffer);
+  };
+
+  const handleDrawStart = (e: PointerEvent<HTMLCanvasElement>) => {
+    const canvas = drawCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = ((e.clientX - rect.left) / rect.width) * canvas.width;
+    const y = ((e.clientY - rect.top) / rect.height) * canvas.height;
+    isDrawingRef.current = true;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    ctx.strokeStyle = penColor;
+    ctx.lineWidth = 3;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+  };
+
+  const handleDrawMove = (e: PointerEvent<HTMLCanvasElement>) => {
+    if (!isDrawingRef.current) return;
+    const canvas = drawCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = ((e.clientX - rect.left) / rect.width) * canvas.width;
+    const y = ((e.clientY - rect.top) / rect.height) * canvas.height;
+    ctx.lineTo(x, y);
+    ctx.stroke();
+  };
+
+  const handleDrawEnd = (e: PointerEvent<HTMLCanvasElement>) => {
+    if (!isDrawingRef.current) return;
+    isDrawingRef.current = false;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    const canvas = drawCanvasRef.current;
+    if (canvas) {
+      setActiveDataUrl(canvas.toDataURL("image/png"));
+    }
+  };
+
+  const handleClearPad = () => {
+    const canvas = drawCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    ctx?.clearRect(0, 0, canvas.width, canvas.height);
+    if (activeTab === "draw") {
+      setActiveDataUrl(null);
+    }
+  };
+
+  const handlePngUpload = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (
+      file.type !== "image/png" &&
+      !file.name.toLowerCase().endsWith(".png")
+    ) {
+      setErrorMsg("Harap unggah file PNG transparan (.png).");
+      return;
+    }
+    setErrorMsg(null);
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === "string" ? reader.result : null;
+      setUploadedDataUrl(result);
+      setActiveDataUrl(result);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const renderTypedSignatureDataUrl = useCallback((): string | null => {
+    const text = typedText.trim();
+    if (!text) return null;
+    const canvas = document.createElement("canvas");
+    canvas.width = 480;
+    canvas.height = 160;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = penColor;
+    ctx.font =
+      "italic 52px 'Segoe Script', 'Brush Script MT', 'Comic Sans MS', cursive";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, canvas.width / 2, canvas.height / 2);
+    return canvas.toDataURL("image/png");
+  }, [typedText, penColor]);
+
+  useEffect(() => {
+    if (activeTab === "type") {
+      setActiveDataUrl(renderTypedSignatureDataUrl());
+    } else if (activeTab === "upload") {
+      setActiveDataUrl(uploadedDataUrl);
+    }
+  }, [activeTab, renderTypedSignatureDataUrl, uploadedDataUrl]);
+
+  const handleSaveToLibrary = async () => {
+    if (!activeDataUrl) {
+      setErrorMsg("Buat atau unggah tanda tangan terlebih dahulu.");
+      return;
+    }
+    if (savedList.length >= MAX_SAVED_SIGNATURES) {
+      setErrorMsg(
+        `Maksimal ${MAX_SAVED_SIGNATURES} tanda tangan/paraf tersimpan. Hapus salah satu terlebih dahulu.`,
+      );
+      return;
+    }
+    setErrorMsg(null);
+    const entry: SavedSignature = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      name:
+        sigName.trim() || (sigKind === "signature" ? "Tanda Tangan" : "Paraf"),
+      kind: sigKind,
+      dataUrl: activeDataUrl,
+      createdAt: Date.now(),
+    };
+    await saveSignature(entry);
+    await refreshSaved();
+  };
+
+  const handleDeleteSaved = async (id: string) => {
+    await deleteSignature(id);
+    await refreshSaved();
+  };
+
+  const handlePreviewClick = (e: MouseEvent<HTMLDivElement>) => {
+    if (!activeDataUrl) {
+      setErrorMsg(
+        "Pilih atau buat tanda tangan terlebih dahulu sebelum menempatkan ke halaman.",
+      );
+      return;
+    }
+    setErrorMsg(null);
+    const rect = e.currentTarget.getBoundingClientRect();
+    const nx = Math.min(
+      0.95,
+      Math.max(0.05, (e.clientX - rect.left) / Math.max(1, rect.width)),
+    );
+    const ny = Math.min(
+      0.95,
+      Math.max(0.05, (e.clientY - rect.top) / Math.max(1, rect.height)),
+    );
+    setPlacement({ page: currentPage, nx, ny });
+    setOutputBytes(null);
+  };
+
+  const handleEmbedSignature = async () => {
+    if (!docState || !activeDataUrl || !placement) return;
+    setIsEmbedding(true);
+    setErrorMsg(null);
+    try {
+      const pdfDoc = await PDFDocument.load(docState.buffer);
+      const pngBytes = dataUrlToUint8Array(activeDataUrl);
+      const pngImage = await pdfDoc.embedPng(pngBytes);
+      const page = pdfDoc.getPages()[placement.page - 1];
+      if (!page) {
+        throw new Error("Halaman tujuan tidak ditemukan.");
+      }
+
+      const { width, height } = page.getSize();
+      const aspect = pngImage.height / Math.max(1, pngImage.width);
+      const drawW = sigWidthPt;
+      const drawH = drawW * aspect;
+      const drawX = Math.max(
+        8,
+        Math.min(width - drawW - 8, placement.nx * width - drawW / 2),
+      );
+      const drawY = Math.max(
+        includeDateStamp ? 24 : 8,
+        Math.min(
+          height - drawH - 8,
+          height - placement.ny * height - drawH / 2,
+        ),
+      );
+
+      page.drawImage(pngImage, {
+        x: drawX,
+        y: drawY,
+        width: drawW,
+        height: drawH,
+      });
+
+      if (includeDateStamp) {
+        const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
+        const dateText = formatDateStamp();
+        const textSize = 9;
+        const textW = font.widthOfTextAtSize(dateText, textSize);
+        page.drawText(dateText, {
+          x: drawX + Math.max(0, (drawW - textW) / 2),
+          y: Math.max(6, drawY - 12),
+          size: textSize,
+          font,
+          color: rgb(0.2, 0.25, 0.35),
+        });
+      }
+
+      const saved = await pdfDoc.save();
+      setOutputBytes(saved);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : "Gagal menempelkan tanda tangan ke PDF.",
+      );
+    } finally {
+      setIsEmbedding(false);
+    }
+  };
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-6">
+      <header className="space-y-1">
+        <h1 className="text-2xl font-bold tracking-tight text-slate-100">
+          Tanda Tangan PDF
+        </h1>
+        <p className="text-sm text-slate-400">
+          Buat, simpan hingga 8 tanda tangan atau paraf secara lokal, lalu
+          tempelkan ke halaman PDF.
+        </p>
+      </header>
+
+      {errorMsg && (
+        <div
+          role="alert"
+          className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-300"
+        >
+          <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
+          <span>{errorMsg}</span>
+        </div>
+      )}
+
+      <div className="grid gap-6 lg:grid-cols-[360px_1fr]">
+        <section className="space-y-5 rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
+          <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-slate-950 p-1">
+            {(
+              [
+                { id: "draw", label: "Coretan", icon: PenTool },
+                { id: "upload", label: "Unggah PNG", icon: Upload },
+                { id: "type", label: "Ketik", icon: Type },
+              ] as const
+            ).map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-medium transition-colors ${
+                    active
+                      ? "bg-indigo-500 text-white"
+                      : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {activeTab === "draw" && (
+            <div className="space-y-2">
+              <div className="overflow-hidden rounded-xl border border-slate-700 bg-white">
+                <canvas
+                  ref={drawCanvasRef}
+                  width={320}
+                  height={130}
+                  onPointerDown={handleDrawStart}
+                  onPointerMove={handleDrawMove}
+                  onPointerUp={handleDrawEnd}
+                  className="h-32 w-full cursor-crosshair touch-none"
+                />
+              </div>
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  {(["#0f172a", "#1d4ed8", "#be123c"] as const).map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      aria-label={`Warna tinta ${c}`}
+                      onClick={() => setPenColor(c)}
+                      style={{ backgroundColor: c }}
+                      className={`h-6 w-6 rounded-full border-2 ${
+                        penColor === c
+                          ? "border-indigo-400"
+                          : "border-slate-700"
+                      }`}
+                    />
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={handleClearPad}
+                  className="text-xs font-medium text-slate-400 hover:text-slate-200"
+                >
+                  Bersihkan kanvas
+                </button>
+              </div>
+            </div>
+          )}
+
+          {activeTab === "upload" && (
+            <div className="space-y-2">
+              <label
+                htmlFor={uploadInputId}
+                className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-slate-700 bg-slate-950/70 p-6 text-center hover:border-indigo-500/60"
+              >
+                <Upload className="h-5 w-5 text-indigo-400" />
+                <span className="text-xs font-medium text-slate-300">
+                  Pilih file PNG transparan
+                </span>
+                <input
+                  id={uploadInputId}
+                  type="file"
+                  accept=".png,image/png"
+                  onChange={handlePngUpload}
+                  className="sr-only"
+                />
+              </label>
+              {uploadedDataUrl && (
+                <div className="flex justify-center rounded-xl border border-slate-800 bg-white p-2">
+                  <img
+                    src={uploadedDataUrl}
+                    alt="Pratinjau PNG"
+                    className="max-h-24 object-contain"
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+          {activeTab === "type" && (
+            <div className="space-y-2">
+              <label
+                htmlFor={typedTextId}
+                className="block text-xs font-medium text-slate-300"
+              >
+                Ketik nama atau paraf
+              </label>
+              <input
+                id={typedTextId}
+                type="text"
+                value={typedText}
+                onChange={(e) => setTypedText(e.target.value)}
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 focus:border-indigo-500 focus:outline-none"
+              />
+              {activeDataUrl && (
+                <div className="flex justify-center rounded-xl border border-slate-800 bg-white p-2">
+                  <img
+                    src={activeDataUrl}
+                    alt="Pratinjau ketik"
+                    className="max-h-20 object-contain"
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="space-y-2 border-t border-slate-800 pt-4">
+            <div className="flex gap-2">
+              <input
+                id={sigNameId}
+                type="text"
+                value={sigName}
+                onChange={(e) => setSigName(e.target.value)}
+                aria-label="Nama tanda tangan"
+                placeholder="Nama simpanan"
+                className="flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+              />
+              <select
+                value={sigKind}
+                onChange={(e) =>
+                  setSigKind(e.target.value as "signature" | "initial")
+                }
+                aria-label="Jenis tanda tangan"
+                className="rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"
+              >
+                <option value="signature">Tanda tangan</option>
+                <option value="initial">Paraf</option>
+              </select>
+            </div>
+            <button
+              type="button"
+              onClick={handleSaveToLibrary}
+              disabled={
+                !activeDataUrl || savedList.length >= MAX_SAVED_SIGNATURES
+              }
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-indigo-500/40 bg-indigo-500/15 px-3 py-2 text-xs font-semibold text-indigo-200 hover:bg-indigo-500/25 disabled:opacity-40"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>
+                Simpan ke Daftar ({savedList.length}/{MAX_SAVED_SIGNATURES})
+              </span>
+            </button>
+          </div>
+
+          {savedList.length > 0 && (
+            <div className="space-y-2 border-t border-slate-800 pt-4">
+              <p className="text-xs font-semibold text-slate-400 uppercase">
+                Tersimpan Lokal
+              </p>
+              <div className="grid max-h-48 gap-2 overflow-y-auto pr-1">
+                {savedList.map((item) => {
+                  const selected = activeDataUrl === item.dataUrl;
+                  return (
+                    <div
+                      key={item.id}
+                      className={`flex items-center justify-between gap-2 rounded-xl border p-2 ${
+                        selected
+                          ? "border-indigo-500 bg-indigo-500/15"
+                          : "border-slate-800 bg-slate-950/60"
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setActiveDataUrl(item.dataUrl)}
+                        className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                      >
+                        <img
+                          src={item.dataUrl}
+                          alt={item.name}
+                          className="h-9 w-14 shrink-0 rounded bg-white object-contain p-0.5"
+                        />
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-medium text-slate-200">
+                            {item.name}
+                          </p>
+                          <p className="text-[11px] text-slate-400">
+                            {item.kind === "signature"
+                              ? "Tanda tangan"
+                              : "Paraf"}
+                          </p>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteSaved(item.id)}
+                        aria-label={`Hapus ${item.name}`}
+                        className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-rose-400"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-3 border-t border-slate-800 pt-4">
+            <div>
+              <label
+                htmlFor={widthSliderId}
+                className="mb-1 block text-xs font-medium text-slate-300"
+              >
+                Lebar tanda tangan ({sigWidthPt} pt)
+              </label>
+              <input
+                id={widthSliderId}
+                type="range"
+                min={60}
+                max={280}
+                value={sigWidthPt}
+                onChange={(e) => setSigWidthPt(Number(e.target.value))}
+                className="w-full accent-indigo-500"
+              />
+            </div>
+
+            <label
+              htmlFor={dateToggleId}
+              className="flex cursor-pointer items-center gap-2.5 text-xs text-slate-200"
+            >
+              <input
+                id={dateToggleId}
+                type="checkbox"
+                checked={includeDateStamp}
+                onChange={(e) => setIncludeDateStamp(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-600 accent-indigo-500"
+              />
+              <Calendar className="h-3.5 w-3.5 text-indigo-400" />
+              <span>Stempel tanggal ({formatDateStamp()})</span>
+            </label>
+
+            <button
+              type="button"
+              onClick={handleEmbedSignature}
+              disabled={
+                !docState || !activeDataUrl || !placement || isEmbedding
+              }
+              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-500 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-600 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {isEmbedding ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Check className="h-4 w-4" />
+              )}
+              <span>Tempelkan ke PDF</span>
+            </button>
+          </div>
+        </section>
+
+        <section className="space-y-4">
+          <PdfDropzone
+            allowActiveDoc={Boolean(activeDoc) && !docState}
+            onFilesSelected={handleFilesSelected}
+            onUseActiveDoc={handleUseActiveDoc}
+            label="Unggah PDF untuk ditandatangani"
+          />
+
+          {isLoadingDoc && (
+            <div className="flex items-center justify-center gap-2 rounded-2xl border border-slate-800 bg-slate-900/60 p-12 text-sm text-slate-300">
+              <Loader2 className="h-5 w-5 animate-spin text-indigo-400" />
+              <span>Memuat halaman PDF...</span>
+            </div>
+          )}
+
+          {docState && !isLoadingDoc && (
+            <>
+              <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/70 px-4 py-2.5">
+                <span className="text-xs text-slate-300">
+                  Klik pada halaman untuk menentukan posisi tanda tangan
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    disabled={currentPage <= 1}
+                    aria-label="Halaman sebelumnya"
+                    className="rounded-lg border border-slate-700 bg-slate-800 p-1.5 text-slate-200 hover:bg-slate-700 disabled:opacity-40"
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                  </button>
+                  <span className="text-xs text-slate-300">
+                    {currentPage} / {numPages}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCurrentPage((p) => Math.min(numPages, p + 1))
+                    }
+                    disabled={currentPage >= numPages}
+                    aria-label="Halaman berikutnya"
+                    className="rounded-lg border border-slate-700 bg-slate-800 p-1.5 text-slate-200 hover:bg-slate-700 disabled:opacity-40"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="overflow-auto rounded-2xl border border-slate-800 bg-slate-950 p-4">
+                <div
+                  onClick={handlePreviewClick}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && activeDataUrl) {
+                      setPlacement({ page: currentPage, nx: 0.5, ny: 0.8 });
+                    }
+                  }}
+                  className="relative mx-auto w-fit cursor-crosshair shadow-xl"
+                >
+                  <canvas
+                    ref={pageCanvasRef}
+                    className="block max-w-full rounded bg-white"
+                  />
+                  {placement &&
+                    placement.page === currentPage &&
+                    activeDataUrl && (
+                      <div
+                        style={{
+                          left: `${placement.nx * 100}%`,
+                          top: `${placement.ny * 100}%`,
+                          width: `${Math.round((sigWidthPt / 595) * 100)}%`,
+                        }}
+                        className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded border border-dashed border-indigo-500 bg-indigo-500/5 p-1 text-center"
+                      >
+                        <img
+                          src={activeDataUrl}
+                          alt="Posisi tanda tangan"
+                          className="mx-auto w-full object-contain"
+                        />
+                        {includeDateStamp && (
+                          <p className="mt-0.5 text-[10px] font-medium text-slate-700">
+                            {formatDateStamp()}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                </div>
+              </div>
+            </>
+          )}
+
+          {outputBytes && docState && (
+            <OutputRelayBar
+              outputBytes={outputBytes}
+              sourceName={docState.name}
+              defaultSuffix="signed"
+              pageCount={numPages}
+              currentTool="/sign"
+            />
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}

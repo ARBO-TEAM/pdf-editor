@@ -1,0 +1,715 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { expect, type Locator, type Page, test } from "@playwright/test";
+import { PDFDict, PDFDocument, PDFName, StandardFonts } from "pdf-lib";
+import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
+
+const STANDARD_FONT_DATA_URL = `${
+  pathToFileURL(path.resolve("node_modules/pdfjs-dist/standard_fonts")).href
+}/`;
+
+const EXPECTED_GROUPS = [
+  "UMUM",
+  "ATUR HALAMAN",
+  "EDIT",
+  "KEAMANAN",
+  "OPTIMASI",
+] as const;
+
+const EXPECTED_TOOL_LABELS = [
+  "Beranda",
+  "Viewer",
+  "Bandingkan",
+  "Gabung",
+  "Pisah",
+  "Kelola",
+  "Crop",
+  "Ubah ukuran",
+  "Edit",
+  "Tanda tangan",
+  "Header & footer",
+  "Nomor halaman",
+  "Watermark",
+  "Isi formulir",
+  "Redaksi",
+  "Kunci",
+  "Buka kunci",
+  "Metadata",
+  "Kompres",
+  "Ratakan PDF",
+  "Konversi",
+  "OCR",
+] as const;
+
+async function createTextPdf(
+  pagesText: string[],
+  options?: {
+    title?: string;
+    author?: string;
+    pageSizes?: Array<[number, number]>;
+  },
+): Promise<Buffer> {
+  const doc = await PDFDocument.create();
+  if (options?.title !== undefined) {
+    doc.setTitle(options.title);
+  }
+  if (options?.author !== undefined) {
+    doc.setAuthor(options.author);
+  }
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+
+  for (let i = 0; i < pagesText.length; i++) {
+    const text = pagesText[i] ?? "";
+    const customSize = options?.pageSizes?.[i];
+    const page = customSize ? doc.addPage(customSize) : doc.addPage([595, 842]);
+    const { height } = page.getSize();
+    page.drawText(text, {
+      x: 48,
+      y: height - 96,
+      size: 20,
+      font,
+    });
+  }
+
+  return Buffer.from(await doc.save());
+}
+
+async function createFormPdf(fieldName: string): Promise<Buffer> {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([595, 842]);
+  const form = doc.getForm();
+  const field = form.createTextField(fieldName);
+  field.addToPage(page, { x: 48, y: 700, width: 220, height: 32 });
+  return Buffer.from(await doc.save());
+}
+
+async function uploadPdf(
+  input: Locator,
+  buffer: Buffer,
+  filename: string,
+): Promise<void> {
+  await input.setInputFiles({
+    name: filename,
+    mimeType: "application/pdf",
+    buffer,
+  });
+}
+
+async function downloadFromRelayBar(
+  page: Page,
+): Promise<{ filename: string; bytes: Uint8Array }> {
+  const relayBar = page.getByRole("region", {
+    name: "Hasil proses dan estafet alat",
+  });
+  await expect(relayBar).toBeVisible();
+  const downloadPromise = page.waitForEvent("download");
+  await relayBar.getByRole("button", { name: "Unduh", exact: true }).click();
+  const download = await downloadPromise;
+  const filePath = await download.path();
+  if (!filePath) {
+    throw new Error("Downloaded file path is unavailable");
+  }
+  const bytes = new Uint8Array(await readFile(filePath));
+  return { filename: download.suggestedFilename(), bytes };
+}
+
+async function waitForCanvasSized(canvas: Locator): Promise<void> {
+  await expect(canvas).toBeVisible();
+  await expect
+    .poll(async () =>
+      canvas.evaluate((el) => {
+        const c = el as HTMLCanvasElement;
+        return c.width > 0 && c.height > 0;
+      }),
+    )
+    .toBe(true);
+}
+
+async function extractPdfPagesText(bytes: Uint8Array): Promise<string[]> {
+  const proxy = await pdfjs.getDocument({
+    data: new Uint8Array(bytes),
+    standardFontDataUrl: STANDARD_FONT_DATA_URL,
+    verbosity: 0,
+  }).promise;
+  try {
+    const pages: string[] = [];
+    for (let pageNum = 1; pageNum <= proxy.numPages; pageNum++) {
+      const page = await proxy.getPage(pageNum);
+      const content = await page.getTextContent();
+      const text = content.items
+        .map((item) => ("str" in item ? item.str : ""))
+        .join(" ");
+      pages.push(text);
+    }
+    return pages;
+  } finally {
+    await proxy.cleanup();
+  }
+}
+
+test.describe("PDF Studio E2E", () => {
+  test("1. Shell, navigation, PWA manifest, command palette, and lazy chunk isolation", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    const homeRequestUrls: string[] = [];
+
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        consoleErrors.push(msg.text());
+      }
+    });
+    page.on("pageerror", (err) => {
+      pageErrors.push(err.message);
+    });
+    page.on("request", (req) => {
+      homeRequestUrls.push(req.url());
+    });
+
+    await page.goto("/");
+    await expect(
+      page.getByRole("heading", { name: "Studio PDF Privat di Browser Anda" }),
+    ).toBeVisible();
+    await page.waitForLoadState("networkidle");
+
+    const nav = page.getByRole("navigation", { name: "Navigasi alat PDF" });
+    for (const group of EXPECTED_GROUPS) {
+      await expect(
+        nav.getByRole("heading", { name: group, exact: true }),
+      ).toBeVisible();
+    }
+
+    await expect(nav.getByRole("button")).toHaveCount(
+      EXPECTED_TOOL_LABELS.length,
+    );
+    for (const label of EXPECTED_TOOL_LABELS) {
+      await expect(
+        nav.getByRole("button", { name: label, exact: true }),
+      ).toBeVisible();
+    }
+
+    const forbiddenChunks = homeRequestUrls.filter((url) =>
+      /qpdf|ocr-worker|ort-wasm/i.test(url),
+    );
+    expect(forbiddenChunks).toEqual([]);
+
+    const manifestRes = await page.request.get("/manifest.json");
+    expect(manifestRes.status()).toBe(200);
+
+    await page.keyboard.press("Control+k");
+    const palette = page.getByRole("dialog", {
+      name: "Palet perintah navigasi",
+    });
+    await expect(palette).toBeVisible();
+    const paletteInput = palette.getByPlaceholder(/Cari alat PDF/i);
+    await paletteInput.fill("Redaksi");
+    await paletteInput.press("Enter");
+
+    await expect(page).toHaveURL(/\/redact$/);
+    await expect(
+      page.getByRole("heading", { name: "Redaksi Permanen" }),
+    ).toBeVisible();
+
+    await nav.getByRole("button", { name: "Beranda", exact: true }).click();
+    await expect(page).toHaveURL(/\/$/);
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("2. Realtime Zod validation across crop, watermark, protect, and ocr", async ({
+    page,
+  }) => {
+    const samplePdf = await createTextPdf(["Validasi Zod"]);
+
+    await page.goto("/crop");
+    await uploadPdf(page.locator('input[type="file"]'), samplePdf, "crop.pdf");
+    const topMargin = page.getByLabel("Margin Atas (mm)");
+    const applyCropBtn = page.getByRole("button", {
+      name: "Terapkan Crop ke Semua Halaman",
+    });
+    await expect(topMargin).toBeVisible();
+    await topMargin.fill("-5");
+    await expect(page.getByRole("alert")).toBeVisible();
+    await expect(applyCropBtn).toBeDisabled();
+    await topMargin.fill("10");
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await expect(applyCropBtn).toBeEnabled();
+
+    await page.goto("/watermark");
+    await uploadPdf(
+      page.locator('input[type="file"]'),
+      samplePdf,
+      "watermark.pdf",
+    );
+    const wmText = page.getByLabel("Teks Watermark");
+    const applyWmBtn = page.getByRole("button", {
+      name: "Terapkan Watermark",
+    });
+    await expect(applyWmBtn).toBeEnabled();
+    await wmText.fill("");
+    await expect(page.getByRole("alert")).toBeVisible();
+    await expect(applyWmBtn).toBeDisabled();
+
+    await page.goto("/protect");
+    await uploadPdf(
+      page.locator('input[type="file"]'),
+      samplePdf,
+      "protect.pdf",
+    );
+    const encryptBtn = page.getByRole("button", { name: "Kunci PDF" });
+    await expect(encryptBtn).toBeDisabled();
+    await page.getByLabel("Kata Sandi Buka Dokumen (Wajib)").fill("sandi123");
+    await expect(encryptBtn).toBeEnabled();
+
+    await page.goto("/ocr");
+    await uploadPdf(page.locator('input[type="file"]'), samplePdf, "ocr.pdf");
+    const ocrBtn = page.getByRole("button", { name: "Jalankan OCR" });
+    await expect(ocrBtn).toBeEnabled();
+    await page.getByLabel("Bahasa Indonesia (ind)").uncheck();
+    await page.getByLabel("English (eng)").uncheck();
+    await expect(page.getByRole("alert")).toBeVisible();
+    await expect(ocrBtn).toBeDisabled();
+  });
+
+  test("3. Relay flow (Gabung -> Watermark -> Kompres -> Viewer) and output filename validation", async ({
+    page,
+  }) => {
+    const pdfA = await createTextPdf(["Dokumen Pertama"]);
+    const pdfB = await createTextPdf(["Dokumen Kedua"]);
+
+    await page.goto("/merge");
+    await page.locator('input[type="file"]').setInputFiles([
+      { name: "satu.pdf", mimeType: "application/pdf", buffer: pdfA },
+      { name: "dua.pdf", mimeType: "application/pdf", buffer: pdfB },
+    ]);
+
+    await page.getByRole("button", { name: "Gabungkan PDF" }).click();
+    const relayBar = page.getByRole("region", {
+      name: "Hasil proses dan estafet alat",
+    });
+    await expect(relayBar).toBeVisible();
+
+    const filenameInput = relayBar.getByLabel("Nama file output");
+    const downloadBtn = relayBar.getByRole("button", {
+      name: "Unduh",
+      exact: true,
+    });
+
+    await filenameInput.fill("../bad.pdf");
+    await expect(relayBar.getByRole("alert")).toBeVisible();
+    await expect(downloadBtn).toBeDisabled();
+
+    await filenameInput.fill("hasil_gabung.pdf");
+    await expect(relayBar.getByRole("alert")).toHaveCount(0);
+    await expect(downloadBtn).toBeEnabled();
+
+    const { filename: mergedFilename, bytes: mergedBytes } =
+      await downloadFromRelayBar(page);
+    expect(mergedFilename).toBe("hasil_gabung.pdf");
+    const mergedDoc = await PDFDocument.load(mergedBytes);
+    expect(mergedDoc.getPageCount()).toBe(2);
+
+    await relayBar.getByRole("button", { name: "Tambahkan Watermark" }).click();
+    await expect(page).toHaveURL(/\/watermark$/);
+    await page
+      .getByRole("button", { name: /Gunakan dokumen aktif: hasil_gabung\.pdf/ })
+      .click();
+    const applyWmBtn = page.getByRole("button", {
+      name: "Terapkan Watermark",
+    });
+    await expect(applyWmBtn).toBeEnabled();
+    await applyWmBtn.click();
+    await expect(relayBar).toBeVisible();
+
+    await relayBar.getByRole("button", { name: "Lanjut ke Kompres" }).click();
+    await expect(page).toHaveURL(/\/compress$/);
+    await page.getByRole("button", { name: /Gunakan dokumen aktif/ }).click();
+    await page.getByRole("button", { name: "Kompres PDF" }).click();
+    await expect(relayBar).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText("Ukuran Awal", { exact: true })).toBeVisible();
+    await expect(page.getByText("Ukuran Akhir")).toBeVisible();
+    await expect(page.getByText("Pengurangan")).toBeVisible();
+
+    await relayBar.getByRole("button", { name: "Buka di Viewer" }).click();
+    await expect(page).toHaveURL(/\/viewer$/);
+    await page.getByRole("button", { name: /Gunakan dokumen aktif/ }).click();
+    const viewerCanvas = page.locator(
+      'canvas[aria-label^="Pratinjau halaman"]',
+    );
+    await waitForCanvasSized(viewerCanvas);
+  });
+
+  test("4. Security and privacy (redact, metadata, protect, and unlock)", async ({
+    page,
+  }) => {
+    const redactPdf = await createTextPdf([
+      "RAHASIA_RAHASIA",
+      "AMAN_HALAMAN_DUA",
+    ]);
+    await page.goto("/redact");
+    await uploadPdf(
+      page.locator('input[type="file"]'),
+      redactPdf,
+      "rahasia_dua_halaman.pdf",
+    );
+
+    const redactOverlay = page.locator("div.cursor-crosshair").first();
+    await expect(redactOverlay).toBeVisible();
+    await waitForCanvasSized(page.locator("canvas").first());
+
+    const overlayBox = await redactOverlay.boundingBox();
+    if (!overlayBox) {
+      throw new Error("Redaction overlay bounding box unavailable");
+    }
+
+    await page.mouse.move(
+      overlayBox.x + overlayBox.width * 0.04,
+      overlayBox.y + overlayBox.height * 0.04,
+    );
+    await page.mouse.down();
+    await page.mouse.move(
+      overlayBox.x + overlayBox.width * 0.96,
+      overlayBox.y + overlayBox.height * 0.96,
+      { steps: 6 },
+    );
+    await page.mouse.up();
+
+    const applyRedactBtn = page.getByRole("button", {
+      name: "Terapkan Redaksi Permanen",
+    });
+    await expect(applyRedactBtn).toBeEnabled();
+    await applyRedactBtn.click();
+
+    const { bytes: redactedBytes } = await downloadFromRelayBar(page);
+    const redactedDoc = await PDFDocument.load(redactedBytes);
+    expect(redactedDoc.getPageCount()).toBe(2);
+
+    const page1Resources = redactedDoc.getPage(0).node.Resources();
+    const page1XObjects = page1Resources?.lookupMaybe(
+      PDFName.of("XObject"),
+      PDFDict,
+    );
+    expect(page1XObjects?.keys().length ?? 0).toBeGreaterThan(0);
+    const page1FontDict = page1Resources?.lookupMaybe(
+      PDFName.of("Font"),
+      PDFDict,
+    );
+    expect(page1FontDict?.keys().length ?? 0).toBe(0);
+
+    const extractedTexts = await extractPdfPagesText(redactedBytes);
+    expect(extractedTexts[0] ?? "").not.toContain("RAHASIA_RAHASIA");
+    expect(extractedTexts[1] ?? "").toContain("AMAN_HALAMAN_DUA");
+
+    const metaPdf = await createTextPdf(["Uji Metadata"], {
+      title: "Judul Rahasia",
+      author: "Penulis",
+    });
+    await page.goto("/metadata");
+    await uploadPdf(
+      page.locator('input[type="file"]'),
+      metaPdf,
+      "meta_test.pdf",
+    );
+
+    await expect(page.getByLabel("Judul (Title)")).toHaveValue("Judul Rahasia");
+    await expect(page.getByLabel("Penulis (Author)")).toHaveValue("Penulis");
+    await page.getByRole("button", { name: "Hapus semua metadata" }).click();
+
+    const { bytes: cleanedMetaBytes } = await downloadFromRelayBar(page);
+    const cleanedDoc = await PDFDocument.load(cleanedMetaBytes);
+    expect(cleanedDoc.getTitle() ?? "").toBe("");
+    expect(cleanedDoc.getAuthor() ?? "").toBe("");
+
+    let qpdfLoaded = false;
+    page.on("request", (req) => {
+      if (/qpdf/i.test(req.url())) {
+        qpdfLoaded = true;
+      }
+    });
+
+    const plainPdf = await createTextPdf(["Halaman 1", "Halaman 2"]);
+    await page.goto("/protect");
+    await uploadPdf(page.locator('input[type="file"]'), plainPdf, "plain.pdf");
+    await page.getByLabel("Kata Sandi Buka Dokumen (Wajib)").fill("rahasia123");
+    await page.getByRole("button", { name: "Kunci PDF" }).click();
+
+    const { bytes: encryptedBytes } = await downloadFromRelayBar(page);
+    expect(qpdfLoaded).toBe(true);
+    await expect(PDFDocument.load(encryptedBytes)).rejects.toThrow();
+
+    await page.goto("/unlock");
+    await uploadPdf(
+      page.locator('input[type="file"]'),
+      Buffer.from(encryptedBytes),
+      "plain_protected.pdf",
+    );
+    await page.getByLabel("Kata Sandi PDF").fill("rahasia123");
+    await page.getByRole("button", { name: "Buka Kunci PDF" }).click();
+
+    const { bytes: unlockedBytes } = await downloadFromRelayBar(page);
+    const unlockedDoc = await PDFDocument.load(unlockedBytes);
+    expect(unlockedDoc.getPageCount()).toBe(2);
+  });
+
+  test("5. Productivity and utilities (resize, split, organize, header/footer, numbers, form/flatten, sign, edit, compare, convert, local wipe)", async ({
+    page,
+  }) => {
+    const mixedPdf = await createTextPdf(["Kecil", "Besar"], {
+      pageSizes: [
+        [300, 400],
+        [700, 900],
+      ],
+    });
+    await page.goto("/resize");
+    await uploadPdf(page.locator('input[type="file"]'), mixedPdf, "mixed.pdf");
+    await page.getByRole("button", { name: "Ubah Ukuran Halaman" }).click();
+    const { bytes: resizedBytes } = await downloadFromRelayBar(page);
+    const resizedDoc = await PDFDocument.load(resizedBytes);
+    expect(resizedDoc.getPageCount()).toBe(2);
+    expect(Math.abs(resizedDoc.getPage(0).getWidth() - 595.28)).toBeLessThan(2);
+
+    await page.getByRole("button", { name: "Susun N-up" }).first().click();
+    await page.getByRole("button", { name: "Susun N-up" }).last().click();
+    const { bytes: nupBytes } = await downloadFromRelayBar(page);
+    const nupDoc = await PDFDocument.load(nupBytes);
+    expect(nupDoc.getPageCount()).toBe(1);
+
+    const threePagePdf = await createTextPdf(["Hal 1", "Hal 2", "Hal 3"]);
+    await page.goto("/split");
+    await uploadPdf(
+      page.locator('input[type="file"]'),
+      threePagePdf,
+      "three.pdf",
+    );
+    await page.getByLabel(/Rentang halaman/).fill("1, 3");
+    await page.getByRole("button", { name: "Ekstrak Halaman" }).click();
+    const { bytes: splitBytes } = await downloadFromRelayBar(page);
+    expect((await PDFDocument.load(splitBytes)).getPageCount()).toBe(2);
+
+    const twoPagePdf = await createTextPdf(["Satu", "Dua"]);
+    await page.goto("/organize");
+    await uploadPdf(
+      page.locator('input[type="file"]'),
+      twoPagePdf,
+      "organize.pdf",
+    );
+    await expect(page.getByAltText("Thumbnail halaman 1")).toBeVisible();
+    await page
+      .getByRole("button", { name: "Putar halaman 1 90 derajat" })
+      .click();
+    await page.getByRole("button", { name: "Terapkan Perubahan" }).click();
+    await expect(
+      page.getByRole("region", { name: "Hasil proses dan estafet alat" }),
+    ).toBeVisible();
+
+    await page.goto("/header-footer");
+    await uploadPdf(page.locator('input[type="file"]'), twoPagePdf, "hf.pdf");
+    await page.getByLabel("Bawah Tengah").fill("{page} / {total}");
+    await page
+      .getByRole("button", { name: "Terapkan Header & Footer" })
+      .click();
+    const { bytes: hfBytes } = await downloadFromRelayBar(page);
+    expect((await PDFDocument.load(hfBytes)).getPageCount()).toBe(2);
+
+    await page.goto("/page-numbers");
+    await uploadPdf(page.locator('input[type="file"]'), twoPagePdf, "pn.pdf");
+    await page.getByRole("button", { name: "Terapkan Nomor Halaman" }).click();
+    const { bytes: pnBytes } = await downloadFromRelayBar(page);
+    expect((await PDFDocument.load(pnBytes)).getPageCount()).toBe(2);
+
+    const formPdf = await createFormPdf("nama");
+    await page.goto("/fill-form");
+    await uploadPdf(page.locator('input[type="file"]'), formPdf, "form.pdf");
+    await page.getByLabel("nama").fill("Budi");
+    await page.getByRole("button", { name: "Simpan Isian Formulir" }).click();
+    const { bytes: filledBytes } = await downloadFromRelayBar(page);
+    const filledDoc = await PDFDocument.load(filledBytes);
+    expect(filledDoc.getForm().getTextField("nama").getText()).toBe("Budi");
+
+    await page.goto("/flatten");
+    await uploadPdf(
+      page.locator('input[type="file"]'),
+      Buffer.from(filledBytes),
+      "filled.pdf",
+    );
+    await page
+      .getByRole("main")
+      .getByRole("button", { name: "Ratakan PDF" })
+      .click();
+    const { bytes: flattenedBytes } = await downloadFromRelayBar(page);
+    const flattenedDoc = await PDFDocument.load(flattenedBytes);
+    expect(flattenedDoc.getForm().getFields().length).toBe(0);
+
+    await page.goto("/sign");
+    await page.getByRole("button", { name: "Ketik" }).click();
+    await page.getByLabel("Nama tanda tangan").fill("TTD Budi");
+    await page.getByRole("button", { name: /Simpan ke Daftar/ }).click();
+    await expect(page.getByText("TTD Budi")).toBeVisible();
+    await page.reload();
+    await expect(page.getByText("Tersimpan Lokal")).toBeVisible();
+    await expect(page.getByText("TTD Budi")).toBeVisible();
+
+    await page.goto("/edit");
+    await uploadPdf(page.locator('input[type="file"]'), twoPagePdf, "edit.pdf");
+    await expect(
+      page.getByRole("paragraph").filter({ hasText: "edit.pdf" }),
+    ).toBeVisible();
+    const editOverlay = page.locator("canvas.cursor-crosshair");
+    await waitForCanvasSized(editOverlay);
+    await page.getByRole("button", { name: "Kotak" }).click();
+    const editBox = await editOverlay.boundingBox();
+    if (!editBox) {
+      throw new Error("Edit overlay canvas bounding box unavailable");
+    }
+    await page.mouse.move(editBox.x + 30, editBox.y + 30);
+    await page.mouse.down();
+    await page.mouse.move(editBox.x + 150, editBox.y + 120, { steps: 4 });
+    await page.mouse.up();
+
+    const undoBtn = page.getByRole("button", { name: "Undo" });
+    await expect(undoBtn).toBeEnabled();
+    await page.keyboard.press("Control+z");
+    await expect(undoBtn).toBeDisabled();
+    await page.getByRole("button", { name: "Terapkan ke PDF" }).click();
+    await expect(
+      page.getByRole("region", { name: "Hasil proses dan estafet alat" }),
+    ).toBeVisible();
+
+    const compA = await createTextPdf(["Versi Asli"]);
+    const compB = await createTextPdf(["Versi Revisi"]);
+    await page.goto("/compare");
+    await uploadPdf(
+      page.locator('input[type="file"]').first(),
+      compA,
+      "comp-a.pdf",
+    );
+    await expect(page.getByText("comp-a.pdf", { exact: true })).toBeVisible();
+    await uploadPdf(
+      page.locator('input[type="file"]').first(),
+      compB,
+      "comp-b.pdf",
+    );
+    await expect(page.getByText("comp-b.pdf", { exact: true })).toBeVisible();
+
+    await waitForCanvasSized(page.locator("canvas").nth(0));
+    await waitForCanvasSized(page.locator("canvas").nth(1));
+
+    await page.getByRole("button", { name: "Selisih Piksel" }).click();
+    await waitForCanvasSized(page.locator("canvas").first());
+    await expect(page.getByText(/Perbedaan piksel:/)).toBeVisible();
+
+    await page.goto("/convert");
+    await uploadPdf(
+      page.locator('input[type="file"][accept*=".pdf"]').first(),
+      twoPagePdf,
+      "convert.pdf",
+    );
+    await expect(page.getByText("2 halaman berhasil dirender")).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Unduh Semua (ZIP)" }),
+    ).toBeVisible();
+
+    await page.getByRole("button", { name: "Ekstrak Gambar Tertanam" }).click();
+    await uploadPdf(
+      page.locator('input[type="file"][accept*=".pdf"]').first(),
+      twoPagePdf,
+      "extract.pdf",
+    );
+    await expect(
+      page.getByText(
+        "Tidak ada gambar tertanam yang ditemukan pada dokumen PDF ini.",
+      ),
+    ).toBeVisible();
+
+    await page.getByRole("button", { name: /Keluar & Bersihkan Data/ }).click();
+    const exitDialog = page.getByRole("dialog", {
+      name: "Konfirmasi hapus data lokal",
+    });
+    await expect(exitDialog).toBeVisible();
+    await exitDialog.getByRole("button", { name: "Hapus & Keluar" }).click();
+    await expect(exitDialog).toBeHidden();
+    await expect(page).toHaveURL(/\/$/);
+
+    await page.goto("/sign");
+    await expect(
+      page.getByRole("button", { name: "Simpan ke Daftar (0/8)" }),
+    ).toBeVisible();
+    await expect(page.getByText("TTD Budi")).toHaveCount(0);
+  });
+
+  test("6. Calm theme toggle, sidebar collapse, mobile 390px drawer, tablet 768px, and zoom 90%/110% overflow check", async ({
+    page,
+  }) => {
+    await page.goto("/");
+
+    const html = page.locator("html");
+    await expect(html).toHaveAttribute("data-theme", "light");
+
+    await page.getByRole("button", { name: "Ubah ke mode gelap" }).click();
+    await expect(html).toHaveAttribute("data-theme", "dark");
+    await page.reload();
+    await expect(html).toHaveAttribute("data-theme", "dark");
+    await page.getByRole("button", { name: "Ubah ke mode terang" }).click();
+    await expect(html).toHaveAttribute("data-theme", "light");
+
+    const collapseBtn = page.getByRole("button", { name: "Ciutkan sidebar" });
+    await expect(collapseBtn).toHaveAttribute("aria-expanded", "true");
+    await collapseBtn.click();
+    const expandBtn = page.getByRole("button", { name: "Perluas sidebar" });
+    await expect(expandBtn).toHaveAttribute("aria-expanded", "false");
+    await expandBtn.click();
+
+    for (const zoomValue of ["1.1", "0.9", "1"]) {
+      await page.evaluate((z) => {
+        document.documentElement.style.zoom = z;
+      }, zoomValue);
+      const overflow = await page.evaluate(
+        () =>
+          document.documentElement.scrollWidth >
+          document.documentElement.clientWidth,
+      );
+      expect(overflow).toBe(false);
+    }
+
+    await page.setViewportSize({ width: 768, height: 1024 });
+    const tabletOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth,
+    );
+    expect(tabletOverflow).toBe(false);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    const sampleDoc = await createTextPdf(["Uji Mobile"]);
+    await uploadPdf(
+      page.locator('input[type="file"]'),
+      sampleDoc,
+      "dokumen_panjang_mobile.pdf",
+    );
+    const mobileOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth,
+    );
+    expect(mobileOverflow).toBe(false);
+
+    const menuTrigger = page.getByRole("button", {
+      name: "Buka menu navigasi",
+    });
+    const activePill = page.getByRole("button", {
+      name: /dokumen_panjang_mobile\.pdf/,
+    });
+    const menuBox = await menuTrigger.boundingBox();
+    const pillBox = await activePill.boundingBox();
+    expect(menuBox).not.toBeNull();
+    expect(pillBox).not.toBeNull();
+    if (menuBox && pillBox) {
+      expect(pillBox.x).toBeGreaterThanOrEqual(menuBox.x + menuBox.width);
+    }
+    await menuTrigger.click();
+    await expect(
+      page.getByRole("button", { name: "Tutup sidebar" }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(menuTrigger).toBeFocused();
+  });
+});
