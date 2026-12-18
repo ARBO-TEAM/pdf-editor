@@ -8,7 +8,10 @@ import {
   pageRangeSchema,
   paperResizeSchema,
   pdfFileSchema,
+  posterTilingSchema,
   protectSchema,
+  scaleCalibrationSchema,
+  takeoffMeasurementConfigSchema,
   unlockSchema,
   watermarkSchema,
 } from "../src/lib/schemas";
@@ -319,6 +322,134 @@ describe("ocrSchema", () => {
       ocrSchema.safeParse({
         languages: ["fra"],
         outputMode: "txt",
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe("scaleCalibrationSchema", () => {
+  test("validates calibration mode, known length, and integer scale denominator", () => {
+    expect(
+      scaleCalibrationSchema.safeParse({
+        mode: "two-point",
+        knownLengthMm: 5000,
+        scaleDenominator: 100,
+      }).success,
+    ).toBe(true);
+
+    expect(
+      scaleCalibrationSchema.safeParse({
+        mode: "ratio",
+        knownLengthMm: 1,
+        scaleDenominator: 5000,
+      }).success,
+    ).toBe(true);
+
+    expect(
+      scaleCalibrationSchema.safeParse({
+        mode: "two-point",
+        knownLengthMm: 0,
+        scaleDenominator: 100,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      scaleCalibrationSchema.safeParse({
+        mode: "ratio",
+        knownLengthMm: 1000,
+        scaleDenominator: 100.5,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      scaleCalibrationSchema.safeParse({
+        mode: "invalid",
+        knownLengthMm: 1000,
+        scaleDenominator: 100,
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe("takeoffMeasurementConfigSchema", () => {
+  test("validates slab thickness, concrete density, and trimmed pieceMark", () => {
+    expect(
+      takeoffMeasurementConfigSchema.safeParse({
+        thicknessMm: 200,
+        densityTonPerM3: 2.4,
+        pieceMark: "PC-01",
+      }).success,
+    ).toBe(true);
+
+    expect(
+      takeoffMeasurementConfigSchema.safeParse({
+        thicknessMm: 9,
+        densityTonPerM3: 2.4,
+        pieceMark: "PC-01",
+      }).success,
+    ).toBe(false);
+
+    expect(
+      takeoffMeasurementConfigSchema.safeParse({
+        thicknessMm: 200,
+        densityTonPerM3: 5.5,
+        pieceMark: "PC-01",
+      }).success,
+    ).toBe(false);
+
+    expect(
+      takeoffMeasurementConfigSchema.safeParse({
+        thicknessMm: 200,
+        densityTonPerM3: 2.4,
+        pieceMark: "   ",
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe("posterTilingSchema", () => {
+  test("validates paper preset, orientation, overlap, scale, and flags", () => {
+    expect(
+      posterTilingSchema.safeParse({
+        targetPreset: "A3",
+        orientation: "auto",
+        overlapMm: 10,
+        scalePercent: 100,
+        addCutMarks: true,
+        addLabels: true,
+      }).success,
+    ).toBe(true);
+
+    expect(
+      posterTilingSchema.safeParse({
+        targetPreset: "F4",
+        orientation: "portrait",
+        overlapMm: 10,
+        scalePercent: 100,
+        addCutMarks: false,
+        addLabels: false,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      posterTilingSchema.safeParse({
+        targetPreset: "A4",
+        orientation: "landscape",
+        overlapMm: 31,
+        scalePercent: 100,
+        addCutMarks: true,
+        addLabels: false,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      posterTilingSchema.safeParse({
+        targetPreset: "Letter",
+        orientation: "auto",
+        overlapMm: 0,
+        scalePercent: 20,
+        addCutMarks: true,
+        addLabels: true,
       }).success,
     ).toBe(false);
   });

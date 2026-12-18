@@ -147,3 +147,24 @@ export const compressSchema = z.object({
   level: z.enum(["low", "medium", "high"]),
   useQpdf: z.boolean(),
 });
+
+export const scaleCalibrationSchema = z.object({
+  mode: z.enum(["two-point", "ratio"]),
+  knownLengthMm: z.number().min(1).max(1_000_000),
+  scaleDenominator: z.number().int().min(1).max(5000),
+});
+
+export const takeoffMeasurementConfigSchema = z.object({
+  thicknessMm: z.number().min(10).max(5000),
+  densityTonPerM3: z.number().min(0.5).max(5),
+  pieceMark: z.string().trim().min(1).max(40),
+});
+
+export const posterTilingSchema = z.object({
+  targetPreset: z.enum(["A3", "A4", "Letter"]),
+  orientation: z.enum(["auto", "portrait", "landscape"]),
+  overlapMm: z.number().min(0).max(30),
+  scalePercent: z.number().min(25).max(200),
+  addCutMarks: z.boolean(),
+  addLabels: z.boolean(),
+});

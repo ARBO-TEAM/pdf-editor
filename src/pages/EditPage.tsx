@@ -2,6 +2,7 @@ import {
   AlertCircle,
   ChevronLeft,
   ChevronRight,
+  Cloud,
   Eraser,
   Highlighter,
   Loader2,
@@ -9,6 +10,7 @@ import {
   Redo2,
   Save,
   Square,
+  Stamp,
   Trash2,
   Type,
   Undo2,
@@ -30,10 +32,15 @@ import {
   type ActiveDocument,
   useActiveDocument,
 } from "../context/ActiveDocumentContext";
+import {
+  ENGINEERING_STAMPS,
+  generateRevisionCloudPoints,
+} from "../lib/construction-math";
 import { loadPdfDocument, renderPageToCanvas } from "../lib/pdf-worker";
 import { loadSessionDraft, saveSessionDraft } from "../lib/storage";
 
-type EditTool = "text" | "highlight" | "whiteout" | "rect" | "freehand";
+type EditTool =
+  "text" | "highlight" | "whiteout" | "rect" | "freehand" | "cloud" | "stamp";
 
 interface BaseAnnotation {
   id: string;
@@ -64,10 +71,35 @@ interface FreehandAnnotation extends BaseAnnotation {
   strokeWidth: number;
 }
 
-type Annotation = TextAnnotation | RectAnnotation | FreehandAnnotation;
+interface CloudAnnotation extends BaseAnnotation {
+  kind: "cloud";
+  nx: number;
+  ny: number;
+  nw: number;
+  nh: number;
+  strokeWidth: number;
+  tag?: string;
+}
+
+interface StampAnnotation extends BaseAnnotation {
+  kind: "stamp";
+  nx: number;
+  ny: number;
+  label: string;
+  reviewer: string;
+  revision: string;
+  dateText: string;
+}
+
+type Annotation =
+  | TextAnnotation
+  | RectAnnotation
+  | FreehandAnnotation
+  | CloudAnnotation
+  | StampAnnotation;
 
 interface DraftPreview {
-  kind: "highlight" | "whiteout" | "rect" | "freehand";
+  kind: "highlight" | "whiteout" | "rect" | "cloud" | "freehand";
   startNx: number;
   startNy: number;
   currentNx: number;
@@ -85,7 +117,25 @@ const TOOL_OPTIONS: ReadonlyArray<{
   { id: "whiteout", label: "Whiteout", icon: Eraser },
   { id: "rect", label: "Kotak", icon: Square },
   { id: "freehand", label: "Coretan", icon: Pencil },
+  { id: "cloud", label: "Awan Revisi", icon: Cloud },
+  { id: "stamp", label: "Cap Teknik", icon: Stamp },
 ];
+
+const STAMP_TITLE_PT = 13;
+const STAMP_META_PT = 8.5;
+const STAMP_PAD_X_PT = 14;
+const STAMP_HEIGHT_PT = 46;
+const STAMP_MIN_WIDTH_PT = 150;
+const STAMP_INSET_PT = 3;
+const CLOUD_TAG_FONT_PT = 9;
+const CLOUD_TAG_PAD_X_PT = 5;
+const CLOUD_TAG_HEIGHT_PT = 15;
+
+const DEFAULT_STAMP_PRESET = ENGINEERING_STAMPS[0] ?? {
+  id: "approved",
+  label: "APPROVED",
+  colorHex: "#15803d",
+};
 
 const COLOR_PRESETS = [
   "#1e293b",
@@ -122,6 +172,92 @@ function normalizeRect(
   return { nx, ny, nw, nh };
 }
 
+function getTodayDateString(): string {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function formatStampMetaLine(
+  ann: Pick<StampAnnotation, "revision" | "reviewer" | "dateText">,
+): string {
+  return [ann.revision, ann.reviewer, ann.dateText]
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function isValidAnnotation(value: unknown): value is Annotation {
+  if (!value || typeof value !== "object") return false;
+  const item = value as Record<string, unknown>;
+  if (
+    typeof item.id !== "string" ||
+    !isFiniteNumber(item.page) ||
+    typeof item.color !== "string" ||
+    typeof item.kind !== "string"
+  ) {
+    return false;
+  }
+
+  switch (item.kind) {
+    case "text":
+      return (
+        isFiniteNumber(item.nx) &&
+        isFiniteNumber(item.ny) &&
+        isFiniteNumber(item.fontSize) &&
+        typeof item.text === "string"
+      );
+    case "highlight":
+    case "whiteout":
+    case "rect":
+      return (
+        isFiniteNumber(item.nx) &&
+        isFiniteNumber(item.ny) &&
+        isFiniteNumber(item.nw) &&
+        isFiniteNumber(item.nh) &&
+        isFiniteNumber(item.strokeWidth)
+      );
+    case "freehand":
+      return (
+        isFiniteNumber(item.strokeWidth) &&
+        Array.isArray(item.points) &&
+        item.points.every(
+          (pt) =>
+            Boolean(pt) &&
+            typeof pt === "object" &&
+            isFiniteNumber((pt as Record<string, unknown>).nx) &&
+            isFiniteNumber((pt as Record<string, unknown>).ny),
+        )
+      );
+    case "cloud":
+      return (
+        isFiniteNumber(item.nx) &&
+        isFiniteNumber(item.ny) &&
+        isFiniteNumber(item.nw) &&
+        isFiniteNumber(item.nh) &&
+        isFiniteNumber(item.strokeWidth) &&
+        (item.tag === undefined || typeof item.tag === "string")
+      );
+    case "stamp":
+      return (
+        isFiniteNumber(item.nx) &&
+        isFiniteNumber(item.ny) &&
+        typeof item.label === "string" &&
+        typeof item.reviewer === "string" &&
+        typeof item.revision === "string" &&
+        typeof item.dateText === "string"
+      );
+    default:
+      return false;
+  }
+}
+
 export function EditPage() {
   const { activeDoc, setActiveDocument } = useActiveDocument();
   const [docState, setDocState] = useState<{
@@ -146,6 +282,11 @@ export function EditPage() {
   const [fontSize, setFontSize] = useState(14);
   const [strokeWidth, setStrokeWidth] = useState(3);
   const [textInput, setTextInput] = useState("Catatan baru");
+  const [cloudTag, setCloudTag] = useState("R1");
+  const [stampPresetId, setStampPresetId] = useState(DEFAULT_STAMP_PRESET.id);
+  const [stampReviewer, setStampReviewer] = useState("QA/QC");
+  const [stampRevision, setStampRevision] = useState("Rev 0");
+  const [stampDate] = useState(() => getTodayDateString());
 
   const [history, setHistory] = useState<Annotation[][]>([[]]);
   const [historyIndex, setHistoryIndex] = useState(0);
@@ -162,6 +303,16 @@ export function EditPage() {
   const textFieldId = useId();
   const fontSizeId = useId();
   const strokeWidthId = useId();
+  const cloudTagId = useId();
+  const stampReviewerId = useId();
+  const stampRevisionId = useId();
+
+  const selectedStampPreset = useMemo(
+    () =>
+      ENGINEERING_STAMPS.find((preset) => preset.id === stampPresetId) ??
+      DEFAULT_STAMP_PRESET,
+    [stampPresetId],
+  );
 
   const annotations = useMemo(
     () => history[historyIndex] ?? [],
@@ -232,7 +383,7 @@ export function EditPage() {
           try {
             const raw = JSON.parse(draft.annotationsJson);
             if (Array.isArray(raw)) {
-              parsed = raw as Annotation[];
+              parsed = raw.filter(isValidAnnotation);
             }
           } catch {
             parsed = [];
@@ -402,6 +553,120 @@ export function EditPage() {
           }
         }
         ctx.stroke();
+        return;
+      }
+
+      if (ann.kind === "cloud") {
+        const points = generateRevisionCloudPoints(
+          ann.nx,
+          ann.ny,
+          ann.nw,
+          ann.nh,
+        );
+        if (points.length < 2) return;
+        ctx.save();
+        ctx.strokeStyle = ann.color;
+        ctx.lineWidth = ann.strokeWidth * scaleX;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        const first = points[0];
+        if (first) {
+          ctx.moveTo(first.nx * canvas.width, first.ny * canvas.height);
+          for (let i = 1; i < points.length; i++) {
+            const pt = points[i];
+            if (pt) {
+              ctx.lineTo(pt.nx * canvas.width, pt.ny * canvas.height);
+            }
+          }
+        }
+        ctx.closePath();
+        ctx.stroke();
+
+        const tag = ann.tag?.trim();
+        if (tag) {
+          const tagFontPx = CLOUD_TAG_FONT_PT * scaleX;
+          const padX = CLOUD_TAG_PAD_X_PT * scaleX;
+          const pillH = CLOUD_TAG_HEIGHT_PT * scaleX;
+          ctx.font = `700 ${tagFontPx}px Helvetica, Arial, sans-serif`;
+          const textW = ctx.measureText(tag).width;
+          const pillW = textW + padX * 2;
+          const pillX = Math.min(
+            canvas.width - pillW,
+            Math.max(0, (ann.nx + ann.nw) * canvas.width - pillW),
+          );
+          const pillY = Math.max(0, ann.ny * canvas.height - pillH * 0.5);
+          ctx.fillStyle = ann.color;
+          ctx.fillRect(pillX, pillY, pillW, pillH);
+          ctx.fillStyle = "#ffffff";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(tag, pillX + pillW / 2, pillY + pillH / 2);
+        }
+        ctx.restore();
+        return;
+      }
+
+      if (ann.kind === "stamp") {
+        const titleText = ann.label.toUpperCase();
+        const metaText = formatStampMetaLine(ann);
+        const titleFontPx = STAMP_TITLE_PT * scaleX;
+        const metaFontPx = STAMP_META_PT * scaleX;
+        const padX = STAMP_PAD_X_PT * scaleX;
+        const boxH = STAMP_HEIGHT_PT * scaleX;
+        const inset = STAMP_INSET_PT * scaleX;
+
+        ctx.save();
+        ctx.font = `700 ${titleFontPx}px Helvetica, Arial, sans-serif`;
+        const titleW = ctx.measureText(titleText).width;
+        ctx.font = `${metaFontPx}px Helvetica, Arial, sans-serif`;
+        const metaW = metaText ? ctx.measureText(metaText).width : 0;
+
+        const boxW = Math.max(
+          STAMP_MIN_WIDTH_PT * scaleX,
+          Math.max(titleW, metaW) + padX * 2,
+        );
+        const boxX = Math.min(
+          Math.max(0, ann.nx * canvas.width),
+          Math.max(0, canvas.width - boxW),
+        );
+        const boxY = Math.min(
+          Math.max(0, ann.ny * canvas.height),
+          Math.max(0, canvas.height - boxH),
+        );
+
+        ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
+        ctx.fillRect(boxX, boxY, boxW, boxH);
+
+        ctx.save();
+        ctx.globalAlpha = 0.08;
+        ctx.fillStyle = ann.color;
+        ctx.fillRect(boxX, boxY, boxW, boxH);
+        ctx.restore();
+
+        ctx.strokeStyle = ann.color;
+        ctx.lineWidth = 2 * scaleX;
+        ctx.strokeRect(boxX, boxY, boxW, boxH);
+
+        ctx.lineWidth = 0.75 * scaleX;
+        ctx.strokeRect(
+          boxX + inset,
+          boxY + inset,
+          Math.max(0, boxW - inset * 2),
+          Math.max(0, boxH - inset * 2),
+        );
+
+        ctx.fillStyle = ann.color;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.font = `700 ${titleFontPx}px Helvetica, Arial, sans-serif`;
+        ctx.fillText(titleText, boxX + boxW / 2, boxY + 16.3 * scaleX);
+
+        if (metaText) {
+          ctx.font = `${metaFontPx}px Helvetica, Arial, sans-serif`;
+          ctx.fillText(metaText, boxX + boxW / 2, boxY + 32 * scaleX);
+        }
+        ctx.restore();
       }
     };
 
@@ -420,6 +685,23 @@ export function EditPage() {
           color,
           strokeWidth,
           points: draftPreview.points,
+        });
+      } else if (draftPreview.kind === "cloud") {
+        const rect = normalizeRect(
+          draftPreview.startNx,
+          draftPreview.startNy,
+          draftPreview.currentNx,
+          draftPreview.currentNy,
+        );
+        const trimmedTag = cloudTag.trim().slice(0, 12);
+        drawAnnotation({
+          id: "draft",
+          page: currentPage,
+          kind: "cloud",
+          color,
+          strokeWidth,
+          ...rect,
+          ...(trimmedTag ? { tag: trimmedTag } : {}),
         });
       } else if (draftPreview.kind !== "freehand") {
         const rect = normalizeRect(
@@ -444,6 +726,7 @@ export function EditPage() {
     draftPreview,
     color,
     strokeWidth,
+    cloudTag,
     pageSizePt.width,
   ]);
 
@@ -505,6 +788,24 @@ export function EditPage() {
       return;
     }
 
+    if (tool === "stamp") {
+      setErrorMsg(null);
+      const nextAnn: StampAnnotation = {
+        id: createId(),
+        page: currentPage,
+        kind: "stamp",
+        color,
+        nx,
+        ny,
+        label: selectedStampPreset.label,
+        reviewer: stampReviewer.trim() || "QA/QC",
+        revision: stampRevision.trim() || "Rev 0",
+        dateText: stampDate,
+      };
+      commitAnnotations([...annotations, nextAnn]);
+      return;
+    }
+
     e.currentTarget.setPointerCapture(e.pointerId);
     setDraftPreview({
       kind: tool,
@@ -555,6 +856,26 @@ export function EditPage() {
         };
         commitAnnotations([...annotations, nextAnn]);
       }
+    } else if (draftPreview.kind === "cloud") {
+      const rect = normalizeRect(
+        draftPreview.startNx,
+        draftPreview.startNy,
+        draftPreview.currentNx,
+        draftPreview.currentNy,
+      );
+      if (rect.nw > 0.004 && rect.nh > 0.004) {
+        const trimmedTag = cloudTag.trim().slice(0, 12);
+        const nextAnn: CloudAnnotation = {
+          id: createId(),
+          page: currentPage,
+          kind: "cloud",
+          color,
+          strokeWidth,
+          ...rect,
+          ...(trimmedTag ? { tag: trimmedTag } : {}),
+        };
+        commitAnnotations([...annotations, nextAnn]);
+      }
     } else {
       const rect = normalizeRect(
         draftPreview.startNx,
@@ -592,6 +913,7 @@ export function EditPage() {
     try {
       const pdfDoc = await PDFDocument.load(docState.buffer);
       const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
+      const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
       const pages = pdfDoc.getPages();
 
       for (const ann of annotations) {
@@ -649,6 +971,130 @@ export function EditPage() {
               end: { x: p1.nx * width, y: height - p1.ny * height },
               thickness: ann.strokeWidth,
               color: strokeColor,
+            });
+          }
+        } else if (ann.kind === "cloud") {
+          const points = generateRevisionCloudPoints(
+            ann.nx,
+            ann.ny,
+            ann.nw,
+            ann.nh,
+          );
+          if (points.length < 2) continue;
+          const c = hexToRgb01(ann.color);
+          const strokeColor = rgb(c.r, c.g, c.b);
+          for (let i = 1; i < points.length; i++) {
+            const p0 = points[i - 1];
+            const p1 = points[i];
+            if (!p0 || !p1) continue;
+            page.drawLine({
+              start: { x: p0.nx * width, y: height - p0.ny * height },
+              end: { x: p1.nx * width, y: height - p1.ny * height },
+              thickness: ann.strokeWidth,
+              color: strokeColor,
+            });
+          }
+
+          const tag = ann.tag?.trim();
+          if (tag) {
+            const tagTextWidth = fontBold.widthOfTextAtSize(
+              tag,
+              CLOUD_TAG_FONT_PT,
+            );
+            const pillW = tagTextWidth + CLOUD_TAG_PAD_X_PT * 2;
+            const pillH = CLOUD_TAG_HEIGHT_PT;
+            const pillX = Math.min(
+              width - pillW,
+              Math.max(0, (ann.nx + ann.nw) * width - pillW),
+            );
+            const pillTopY = Math.max(0, ann.ny * height - pillH * 0.5);
+            const pillY = Math.max(0, height - pillTopY - pillH);
+            page.drawRectangle({
+              x: pillX,
+              y: pillY,
+              width: pillW,
+              height: pillH,
+              color: strokeColor,
+            });
+            page.drawText(tag, {
+              x: pillX + CLOUD_TAG_PAD_X_PT,
+              y: pillY + (pillH - CLOUD_TAG_FONT_PT * 0.72) / 2,
+              size: CLOUD_TAG_FONT_PT,
+              font: fontBold,
+              color: rgb(1, 1, 1),
+            });
+          }
+        } else if (ann.kind === "stamp") {
+          const c = hexToRgb01(ann.color);
+          const stampColor = rgb(c.r, c.g, c.b);
+          const titleText = ann.label.toUpperCase();
+          const metaText = formatStampMetaLine(ann);
+
+          const titleWidth = fontBold.widthOfTextAtSize(
+            titleText,
+            STAMP_TITLE_PT,
+          );
+          const metaWidth = metaText
+            ? font.widthOfTextAtSize(metaText, STAMP_META_PT)
+            : 0;
+          const boxW = Math.max(
+            STAMP_MIN_WIDTH_PT,
+            Math.max(titleWidth, metaWidth) + STAMP_PAD_X_PT * 2,
+          );
+          const boxH = STAMP_HEIGHT_PT;
+
+          const boxX = Math.min(
+            Math.max(0, ann.nx * width),
+            Math.max(0, width - boxW),
+          );
+          const boxTopY = Math.min(
+            Math.max(0, ann.ny * height),
+            Math.max(0, height - boxH),
+          );
+          const boxY = Math.max(0, height - boxTopY - boxH);
+
+          page.drawRectangle({
+            x: boxX,
+            y: boxY,
+            width: boxW,
+            height: boxH,
+            color: rgb(1, 1, 1),
+            opacity: 0.92,
+            borderColor: stampColor,
+            borderWidth: 2,
+          });
+          page.drawRectangle({
+            x: boxX,
+            y: boxY,
+            width: boxW,
+            height: boxH,
+            color: stampColor,
+            opacity: 0.08,
+          });
+          page.drawRectangle({
+            x: boxX + STAMP_INSET_PT,
+            y: boxY + STAMP_INSET_PT,
+            width: Math.max(0, boxW - STAMP_INSET_PT * 2),
+            height: Math.max(0, boxH - STAMP_INSET_PT * 2),
+            borderColor: stampColor,
+            borderWidth: 0.75,
+          });
+
+          page.drawText(titleText, {
+            x: boxX + (boxW - titleWidth) / 2,
+            y: boxY + 25,
+            size: STAMP_TITLE_PT,
+            font: fontBold,
+            color: stampColor,
+          });
+
+          if (metaText) {
+            page.drawText(metaText, {
+              x: boxX + (boxW - metaWidth) / 2,
+              y: boxY + 11,
+              size: STAMP_META_PT,
+              font,
+              color: stampColor,
             });
           }
         }
@@ -722,7 +1168,14 @@ export function EditPage() {
                     <button
                       key={item.id}
                       type="button"
-                      onClick={() => setTool(item.id)}
+                      onClick={() => {
+                        setTool(item.id);
+                        if (item.id === "cloud") {
+                          setColor("#ef4444");
+                        } else if (item.id === "stamp") {
+                          setColor(selectedStampPreset.colorHex);
+                        }
+                      }}
                       className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium transition-colors ${
                         active
                           ? "border-indigo-500 bg-indigo-500/20 text-indigo-200"
@@ -771,7 +1224,103 @@ export function EditPage() {
               </div>
             )}
 
-            {(tool === "rect" || tool === "freehand") && (
+            {tool === "cloud" && (
+              <div className="space-y-2">
+                <label
+                  htmlFor={cloudTagId}
+                  className="block text-xs font-medium text-slate-300"
+                >
+                  Tag Revisi (opsional)
+                </label>
+                <input
+                  id={cloudTagId}
+                  type="text"
+                  maxLength={12}
+                  value={cloudTag}
+                  onChange={(e) => setCloudTag(e.target.value.slice(0, 12))}
+                  placeholder="Contoh: R1"
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 focus:border-indigo-500 focus:outline-none"
+                />
+                <p className="text-[11px] text-slate-400">
+                  Tarik kotak pada halaman untuk menggambar awan revisi (maks.
+                  12 karakter tag).
+                </p>
+              </div>
+            )}
+
+            {tool === "stamp" && (
+              <div className="space-y-2.5">
+                <p className="text-xs font-medium text-slate-300">
+                  Status Cap Teknik
+                </p>
+                <div className="grid grid-cols-1 gap-1.5">
+                  {ENGINEERING_STAMPS.map((preset) => {
+                    const active = stampPresetId === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => {
+                          setStampPresetId(preset.id);
+                          setColor(preset.colorHex);
+                        }}
+                        className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs font-semibold transition-colors ${
+                          active
+                            ? "border-indigo-500 bg-indigo-500/20 text-slate-100"
+                            : "border-slate-700/80 bg-slate-800/60 text-slate-300 hover:border-slate-600"
+                        }`}
+                      >
+                        <span
+                          className="h-2.5 w-2.5 shrink-0 rounded-full"
+                          style={{ backgroundColor: preset.colorHex }}
+                        />
+                        <span className="truncate">{preset.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="space-y-1.5 pt-1">
+                  <label
+                    htmlFor={stampReviewerId}
+                    className="block text-xs font-medium text-slate-300"
+                  >
+                    Nama Pemeriksa
+                  </label>
+                  <input
+                    id={stampReviewerId}
+                    type="text"
+                    value={stampReviewer}
+                    onChange={(e) => setStampReviewer(e.target.value)}
+                    placeholder="QA/QC"
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 focus:border-indigo-500 focus:outline-none"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor={stampRevisionId}
+                    className="block text-xs font-medium text-slate-300"
+                  >
+                    No. Revisi
+                  </label>
+                  <input
+                    id={stampRevisionId}
+                    type="text"
+                    value={stampRevision}
+                    onChange={(e) => setStampRevision(e.target.value)}
+                    placeholder="Rev 0"
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 focus:border-indigo-500 focus:outline-none"
+                  />
+                </div>
+                <div className="rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2 text-[11px] text-slate-400">
+                  <p>Tanggal: {stampDate}</p>
+                  <p className="mt-1 text-slate-300">
+                    Klik di mana saja pada halaman untuk menempelkan cap teknik.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {(tool === "rect" || tool === "freehand" || tool === "cloud") && (
               <div className="space-y-2">
                 <label
                   htmlFor={strokeWidthId}

@@ -21,6 +21,7 @@ const EXPECTED_TOOL_LABELS = [
   "Beranda",
   "Viewer",
   "Bandingkan",
+  "Ukur & Takeoff",
   "Gabung",
   "Pisah",
   "Kelola",
@@ -181,7 +182,7 @@ test.describe("PDF Studio E2E", () => {
       ).toBeVisible();
     }
 
-    await expect(nav.getByRole("button")).toHaveCount(
+    await expect(nav.locator('[data-nav-tool="true"]')).toHaveCount(
       EXPECTED_TOOL_LABELS.length,
     );
     for (const label of EXPECTED_TOOL_LABELS) {
@@ -819,5 +820,220 @@ test.describe("PDF Studio E2E", () => {
     await expect(
       page.getByRole("button", { name: "Cocokkan Halaman Terdekat (AI)" }),
     ).toBeVisible();
+  });
+
+  test("8. Construction & precast workflows (Takeoff, Red/Blue overlay, Poster tiling, Engineering stamps & cloud, Sidebar filter)", async ({
+    page,
+  }) => {
+    await page.goto("/");
+    const nav = page.getByRole("navigation", { name: "Navigasi alat PDF" });
+    const sidebarFilter = page.getByPlaceholder("Filter alat...");
+    await sidebarFilter.fill("Takeoff");
+    await expect(
+      nav.getByRole("button", { name: "Ukur & Takeoff", exact: true }),
+    ).toBeVisible();
+    await expect(
+      nav.getByRole("button", { name: "Kompres", exact: true }),
+    ).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Bersihkan filter alat" }).click();
+    await expect(
+      nav.getByRole("button", { name: "Kompres", exact: true }),
+    ).toBeVisible();
+
+    const keamananGroupBtn = nav.getByRole("button", {
+      name: "KEAMANAN",
+      exact: true,
+    });
+    await expect(keamananGroupBtn).toHaveAttribute("aria-expanded", "true");
+    await keamananGroupBtn.click();
+    await expect(keamananGroupBtn).toHaveAttribute("aria-expanded", "false");
+    await expect(
+      nav.getByRole("button", { name: "Redaksi", exact: true }),
+    ).toHaveCount(0);
+    await keamananGroupBtn.click();
+    await expect(keamananGroupBtn).toHaveAttribute("aria-expanded", "true");
+    await expect(
+      nav.getByRole("button", { name: "Redaksi", exact: true }),
+    ).toBeVisible();
+
+    const takeoffPdf = await createTextPdf(["DENAH PRECAST LANTAI 1"]);
+    await page.goto("/takeoff");
+    await uploadPdf(
+      page.locator('input[type="file"]'),
+      takeoffPdf,
+      "denah-precast.pdf",
+    );
+    const takeoffOverlay = page.locator("canvas.cursor-crosshair");
+    await waitForCanvasSized(page.locator("canvas").first());
+    await waitForCanvasSized(takeoffOverlay);
+
+    await page.getByRole("button", { name: "1:100", exact: true }).click();
+    await expect(page.getByRole("status")).toContainText("Skala aktif: 1:100");
+
+    const thicknessInput = page.getByLabel("Tebal / Tinggi (mm)");
+    await thicknessInput.fill("-50");
+    await expect(page.getByRole("alert")).toBeVisible();
+    await thicknessInput.fill("200");
+    await expect(page.getByRole("alert")).toHaveCount(0);
+
+    await page.getByRole("button", { name: /Luas & Volume/ }).click();
+    const takeoffBox = await takeoffOverlay.boundingBox();
+    if (!takeoffBox) {
+      throw new Error("Takeoff overlay bounding box unavailable");
+    }
+    await page.mouse.click(
+      takeoffBox.x + takeoffBox.width * 0.2,
+      takeoffBox.y + takeoffBox.height * 0.25,
+    );
+    await page.mouse.click(
+      takeoffBox.x + takeoffBox.width * 0.6,
+      takeoffBox.y + takeoffBox.height * 0.25,
+    );
+    await page.mouse.click(
+      takeoffBox.x + takeoffBox.width * 0.6,
+      takeoffBox.y + takeoffBox.height * 0.55,
+    );
+    await page.mouse.click(
+      takeoffBox.x + takeoffBox.width * 0.2,
+      takeoffBox.y + takeoffBox.height * 0.55,
+    );
+    await page.getByRole("button", { name: "Tutup Poligon" }).click();
+
+    await page.getByLabel("Piece Mark / Label").fill("W-01");
+    await page.getByRole("button", { name: /Hitung Unit/ }).click();
+    await page.mouse.click(
+      takeoffBox.x + takeoffBox.width * 0.4,
+      takeoffBox.y + takeoffBox.height * 0.4,
+    );
+
+    const takeoffTable = page.locator("table");
+    await expect(takeoffTable).toBeVisible();
+    await expect(takeoffTable).toContainText(/\d+\.\d{3} m2/);
+    await expect(takeoffTable).toContainText(/\d+\.\d{3} m3/);
+    await expect(takeoffTable).toContainText(/\d+\.\d{3} ton/);
+    await expect(takeoffTable).not.toContainText("0.000 m2");
+    await expect(takeoffTable).not.toContainText("0.000 m3");
+    await expect(takeoffTable).not.toContainText("0.000 ton");
+    await expect(takeoffTable).toContainText("1 unit");
+
+    const csvDownloadPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Unduh Rekap CSV" }).click();
+    const csvDownload = await csvDownloadPromise;
+    expect(csvDownload.suggestedFilename()).toMatch(/\.csv$/i);
+    const csvPath = await csvDownload.path();
+    if (!csvPath) {
+      throw new Error("Takeoff CSV download path unavailable");
+    }
+    const csvContent = await readFile(csvPath, "utf8");
+    expect(csvContent).toContain("W-01");
+    expect(csvContent).toContain("TOTAL");
+
+    await page.getByRole("button", { name: "Simpan PDF Terukur" }).click();
+    const { bytes: takeoffSavedBytes } = await downloadFromRelayBar(page);
+    const takeoffSavedDoc = await PDFDocument.load(takeoffSavedBytes);
+    expect(takeoffSavedDoc.getPageCount()).toBe(1);
+
+    const overlayPdfA = await createTextPdf(["PANEL PC-101 REV A"]);
+    const overlayPdfB = await createTextPdf(["PANEL PC-101 REV B"]);
+    await page.goto("/compare");
+    await uploadPdf(
+      page.locator('input[type="file"]').first(),
+      overlayPdfA,
+      "overlay-a.pdf",
+    );
+    await expect(
+      page.getByText("overlay-a.pdf", { exact: true }),
+    ).toBeVisible();
+    await uploadPdf(
+      page.locator('input[type="file"]').first(),
+      overlayPdfB,
+      "overlay-b.pdf",
+    );
+    await expect(
+      page.getByText("overlay-b.pdf", { exact: true }),
+    ).toBeVisible();
+
+    await page.getByRole("button", { name: "Overlay Merah/Biru" }).click();
+    await expect(
+      page.getByText("Hanya di Dokumen A (Lama / Dihapus)"),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Hanya di Dokumen B (Baru / Ditambah)"),
+    ).toBeVisible();
+    await waitForCanvasSized(page.locator("canvas").first());
+
+    await page.getByRole("button", { name: "Geser kanan 1 piksel" }).click();
+    await expect(page.getByText("+1 px")).toBeVisible();
+    const resetPosBtn = page.getByRole("button", { name: "Reset Posisi" });
+    await expect(resetPosBtn).toBeEnabled();
+    await resetPosBtn.click();
+    await expect(resetPosBtn).toBeDisabled();
+
+    const saveOverlayBtn = page.getByRole("button", {
+      name: "Simpan Overlay PDF",
+    });
+    await expect(saveOverlayBtn).toBeEnabled();
+    await saveOverlayBtn.click();
+    const { bytes: overlaySavedBytes } = await downloadFromRelayBar(page);
+    const overlaySavedDoc = await PDFDocument.load(overlaySavedBytes);
+    expect(overlaySavedDoc.getPageCount()).toBe(1);
+
+    const a1Pdf = await createTextPdf(["SHOP DRAWING PC-W101"], {
+      pageSizes: [[2383.94, 1683.78]],
+    });
+    await page.goto("/resize");
+    await uploadPdf(page.locator('input[type="file"]'), a1Pdf, "shop-a1.pdf");
+    await page.getByRole("button", { name: "Poster Tile" }).click();
+    await page.getByLabel("Kertas Cetak Target").selectOption("A3");
+    await expect(page.getByText(/akan dibagi menjadi/i)).toBeVisible();
+    await expect(page.getByText(/lembar A3 per halaman/i)).toBeVisible();
+    await page.getByRole("button", { name: "Buat Poster Tile" }).click();
+    const { bytes: tiledBytes } = await downloadFromRelayBar(page);
+    const tiledDoc = await PDFDocument.load(tiledBytes);
+    expect(tiledDoc.getPageCount()).toBeGreaterThanOrEqual(4);
+
+    const stampPdf = await createTextPdf(["DETAIL SAMBUNGAN BALOK"]);
+    await page.goto("/edit");
+    await uploadPdf(
+      page.locator('input[type="file"]'),
+      stampPdf,
+      "revisi-balok.pdf",
+    );
+    const editOverlay = page.locator("canvas.cursor-crosshair");
+    await waitForCanvasSized(editOverlay);
+
+    await page.getByRole("button", { name: "Awan Revisi" }).click();
+    const editBox = await editOverlay.boundingBox();
+    if (!editBox) {
+      throw new Error("Edit overlay canvas bounding box unavailable");
+    }
+    await page.mouse.move(
+      editBox.x + editBox.width * 0.15,
+      editBox.y + editBox.height * 0.2,
+    );
+    await page.mouse.down();
+    await page.mouse.move(
+      editBox.x + editBox.width * 0.55,
+      editBox.y + editBox.height * 0.45,
+      { steps: 5 },
+    );
+    await page.mouse.up();
+
+    await page.getByRole("button", { name: "Cap Teknik" }).click();
+    await page.getByRole("button", { name: "APPROVED", exact: true }).click();
+    await page.getByLabel("Nama Pemeriksa").fill("QA-PRECAST");
+    await editOverlay.click({
+      position: {
+        x: editBox.width * 0.35,
+        y: editBox.height * 0.65,
+      },
+    });
+
+    await page.getByRole("button", { name: "Terapkan ke PDF" }).click();
+    const { bytes: stampedBytes } = await downloadFromRelayBar(page);
+    const stampedTexts = await extractPdfPagesText(stampedBytes);
+    expect(stampedTexts[0] ?? "").toContain("APPROVED");
+    expect(stampedTexts[0] ?? "").toContain("QA-PRECAST");
   });
 });

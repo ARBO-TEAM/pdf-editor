@@ -40,6 +40,24 @@ export const APP_ROUTES: AppRoute[] = [
     keywords: ["compare", "diff", "selisih", "bandingkan"],
   },
   {
+    path: "/takeoff",
+    label: "Ukur & Takeoff",
+    group: "UMUM",
+    description:
+      "Kalibrasi skala gambar teknik, ukur panjang, luas, volume beton, dan hitung unit precast",
+    keywords: [
+      "takeoff",
+      "ukur",
+      "skala",
+      "kalibrasi",
+      "precast",
+      "beton",
+      "volume",
+      "rab",
+      "m3",
+    ],
+  },
+  {
     path: "/merge",
     label: "Gabung",
     group: "ATUR HALAMAN",

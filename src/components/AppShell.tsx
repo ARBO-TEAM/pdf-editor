@@ -1,5 +1,6 @@
 import {
   ArrowLeftRight,
+  ChevronDown,
   ClipboardList,
   Columns2,
   Crop,
@@ -22,6 +23,7 @@ import {
   PanelTop,
   Pencil,
   PenTool,
+  Ruler,
   Scaling,
   ScanText,
   Scissors,
@@ -34,19 +36,35 @@ import {
   Unlock,
   X,
 } from "lucide-react";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useActiveDocument } from "../context/ActiveDocumentContext";
-import { APP_ROUTES, findRoute, SIDEBAR_GROUPS } from "../routes";
+import {
+  APP_ROUTES,
+  type AppRoute,
+  findRoute,
+  SIDEBAR_GROUPS,
+  type SidebarGroup,
+} from "../routes";
 import { CommandPalette } from "./CommandPalette";
 
 type ThemeMode = "light" | "dark";
+type CollapsedGroupsState = Partial<Record<SidebarGroup, boolean>>;
 
 const THEME_STORAGE_KEY = "pdf-studio-theme";
+const COLLAPSED_GROUPS_STORAGE_KEY = "pdf-studio-collapsed-groups";
 
 const ROUTE_ICONS: Record<string, typeof FileText> = {
   "/": Home,
   "/viewer": Eye,
   "/compare": Columns2,
+  "/takeoff": Ruler,
   "/merge": Layers,
   "/split": Scissors,
   "/organize": LayoutGrid,
@@ -84,6 +102,47 @@ function getInitialTheme(): ThemeMode {
   return "light";
 }
 
+function getInitialCollapsedGroups(): CollapsedGroupsState {
+  if (typeof localStorage === "undefined") {
+    return {};
+  }
+  try {
+    const raw = localStorage.getItem(COLLAPSED_GROUPS_STORAGE_KEY);
+    if (!raw) {
+      return {};
+    }
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    const next: CollapsedGroupsState = {};
+    const record = parsed as Record<string, unknown>;
+    for (const group of SIDEBAR_GROUPS) {
+      if (record[group] === true) {
+        next[group] = true;
+      }
+    }
+    return next;
+  } catch {
+    return {};
+  }
+}
+
+function matchesSidebarQuery(
+  route: AppRoute,
+  normalizedQuery: string,
+): boolean {
+  if (!normalizedQuery) {
+    return true;
+  }
+  return (
+    route.label.toLowerCase().includes(normalizedQuery) ||
+    route.description.toLowerCase().includes(normalizedQuery) ||
+    route.path.toLowerCase().includes(normalizedQuery) ||
+    route.keywords.some((kw) => kw.toLowerCase().includes(normalizedQuery))
+  );
+}
+
 export interface AppShellProps {
   children: ReactNode;
 }
@@ -93,22 +152,71 @@ export function AppShell({ children }: AppShellProps) {
     useActiveDocument();
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isCollapsed, setIsCollapsed] = useState(false);
+  const [collapsedGroups, setCollapsedGroups] = useState<CollapsedGroupsState>(
+    getInitialCollapsedGroups,
+  );
+  const [sidebarFilter, setSidebarFilter] = useState("");
   const [isPaletteOpen, setIsPaletteOpen] = useState(false);
   const [isClearing, setIsClearing] = useState(false);
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
   const exitDialogRef = useRef<HTMLDialogElement>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const sidebarFilterId = useId();
 
   const currentRoute = useMemo(() => findRoute(currentPath), [currentPath]);
+  const normalizedFilter = sidebarFilter.trim().toLowerCase();
+  const isFiltering = normalizedFilter.length > 0;
 
   const groupedRoutes = useMemo(
     () =>
       SIDEBAR_GROUPS.map((group) => ({
         group,
-        routes: APP_ROUTES.filter((route) => route.group === group),
-      })),
-    [],
+        routes: APP_ROUTES.filter(
+          (route) =>
+            route.group === group &&
+            matchesSidebarQuery(route, normalizedFilter),
+        ),
+      })).filter((entry) => !isFiltering || entry.routes.length > 0),
+    [normalizedFilter, isFiltering],
   );
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        COLLAPSED_GROUPS_STORAGE_KEY,
+        JSON.stringify(collapsedGroups),
+      );
+    } catch {
+      return;
+    }
+  }, [collapsedGroups]);
+
+  useEffect(() => {
+    if (!currentRoute) {
+      return;
+    }
+    const activeGroup = currentRoute.group;
+    setCollapsedGroups((prev) => {
+      if (!prev[activeGroup]) {
+        return prev;
+      }
+      const next = { ...prev };
+      delete next[activeGroup];
+      return next;
+    });
+  }, [currentRoute]);
+
+  const toggleGroup = (group: SidebarGroup) => {
+    setCollapsedGroups((prev) => {
+      const next = { ...prev };
+      if (next[group]) {
+        delete next[group];
+      } else {
+        next[group] = true;
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -232,66 +340,125 @@ export function AppShell({ children }: AppShellProps) {
           </button>
         </div>
 
+        <div
+          className={`border-b border-[var(--c-border)] px-2.5 py-2.5 ${
+            isCollapsed ? "lg:hidden" : ""
+          }`}
+        >
+          <label htmlFor={sidebarFilterId} className="sr-only">
+            Filter alat di sidebar
+          </label>
+          <div className="relative flex items-center">
+            <Search
+              className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--c-ink-muted)]"
+              aria-hidden="true"
+            />
+            <input
+              id={sidebarFilterId}
+              type="search"
+              value={sidebarFilter}
+              onChange={(e) => setSidebarFilter(e.target.value)}
+              placeholder="Filter alat..."
+              aria-label="Filter alat"
+              className="w-full rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] py-1.5 pr-7 pl-8 text-xs text-[var(--c-ink)] placeholder:text-[var(--c-ink-muted)] focus:border-[var(--c-accent)]"
+            />
+            {isFiltering && (
+              <button
+                type="button"
+                onClick={() => setSidebarFilter("")}
+                aria-label="Bersihkan filter alat"
+                className="absolute right-1.5 rounded p-0.5 text-[var(--c-ink-muted)] hover:bg-[var(--c-surface-alt)] hover:text-[var(--c-ink)]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+
         <nav
-          className="flex-1 space-y-4 overflow-y-auto px-2.5 py-4"
+          className="flex-1 space-y-3 overflow-y-auto px-2.5 py-3"
           aria-label="Navigasi alat PDF"
         >
-          {groupedRoutes.map(({ group, routes }, groupIndex) => (
-            <div
-              key={group}
-              className={
-                groupIndex > 0 && isCollapsed
-                  ? "lg:border-t lg:border-[var(--c-border)] lg:pt-3"
-                  : ""
-              }
-            >
-              <h2
-                className={
-                  isCollapsed
-                    ? "mb-1.5 px-2.5 text-xs font-semibold tracking-wider text-[var(--c-ink-muted)] lg:sr-only"
-                    : "mb-1.5 px-2.5 text-xs font-semibold tracking-wider text-[var(--c-ink-muted)]"
-                }
-              >
-                {group}
-              </h2>
-              <ul className="space-y-0.5">
-                {routes.map((route) => {
-                  const isActive = currentPath === route.path;
-                  const RouteIcon = ROUTE_ICONS[route.path] ?? FileCheck;
-                  return (
-                    <li key={route.path}>
-                      <button
-                        type="button"
-                        onClick={() => handleNavigate(route.path)}
-                        title={route.label}
-                        className={`flex min-h-11 w-full items-center rounded-lg py-2 text-left text-sm transition-colors lg:min-h-0 lg:py-1.5 ${
-                          isCollapsed
-                            ? "gap-2.5 px-2.5 lg:justify-center lg:px-0"
-                            : "gap-2.5 px-2.5"
-                        } ${
-                          isActive
-                            ? "bg-[var(--c-accent-soft)] font-medium text-[var(--c-accent-ink)] ring-1 ring-[var(--c-accent)]/30"
-                            : "text-[var(--c-ink-soft)] hover:bg-[var(--c-surface-alt)] hover:text-[var(--c-ink)]"
+          {groupedRoutes.length === 0 ? (
+            <p className="px-2.5 py-4 text-center text-xs text-[var(--c-ink-muted)]">
+              Tidak ada alat cocok.
+            </p>
+          ) : (
+            groupedRoutes.map(({ group, routes }, groupIndex) => {
+              const isGroupCollapsed =
+                !isFiltering && Boolean(collapsedGroups[group]);
+              const showGroupRoutes = isCollapsed || !isGroupCollapsed;
+              return (
+                <div
+                  key={group}
+                  className={
+                    groupIndex > 0 && isCollapsed
+                      ? "lg:border-t lg:border-[var(--c-border)] lg:pt-3"
+                      : ""
+                  }
+                >
+                  <h2 className={isCollapsed ? "mb-1 lg:sr-only" : "mb-1"}>
+                    <button
+                      type="button"
+                      onClick={() => toggleGroup(group)}
+                      aria-expanded={!isGroupCollapsed}
+                      className="flex w-full items-center justify-between rounded-md px-2.5 py-1 text-left text-xs font-semibold tracking-wider text-[var(--c-ink-muted)] transition-colors hover:bg-[var(--c-surface-alt)] hover:text-[var(--c-ink)]"
+                    >
+                      <span>{group}</span>
+                      <ChevronDown
+                        className={`h-3.5 w-3.5 shrink-0 transition-transform duration-150 ${
+                          isGroupCollapsed ? "-rotate-90" : ""
                         }`}
-                      >
-                        <RouteIcon
-                          className="h-4 w-4 shrink-0"
-                          aria-hidden="true"
-                        />
-                        <span
-                          className={
-                            isCollapsed ? "truncate lg:sr-only" : "truncate"
-                          }
-                        >
-                          {route.label}
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          ))}
+                        aria-hidden="true"
+                      />
+                    </button>
+                  </h2>
+                  {showGroupRoutes && (
+                    <ul className="space-y-0.5">
+                      {routes.map((route) => {
+                        const isActive = currentPath === route.path;
+                        const RouteIcon = ROUTE_ICONS[route.path] ?? FileCheck;
+                        return (
+                          <li key={route.path}>
+                            <button
+                              type="button"
+                              data-nav-tool="true"
+                              aria-current={isActive ? "page" : undefined}
+                              onClick={() => handleNavigate(route.path)}
+                              title={route.label}
+                              className={`flex min-h-11 w-full items-center rounded-lg py-2 text-left text-sm transition-colors lg:min-h-0 lg:py-1.5 ${
+                                isCollapsed
+                                  ? "gap-2.5 px-2.5 lg:justify-center lg:px-0"
+                                  : "gap-2.5 px-2.5"
+                              } ${
+                                isActive
+                                  ? "bg-[var(--c-accent-soft)] font-medium text-[var(--c-accent-ink)] ring-1 ring-[var(--c-accent)]/30"
+                                  : "text-[var(--c-ink-soft)] hover:bg-[var(--c-surface-alt)] hover:text-[var(--c-ink)]"
+                              }`}
+                            >
+                              <RouteIcon
+                                className="h-4 w-4 shrink-0"
+                                aria-hidden="true"
+                              />
+                              <span
+                                className={
+                                  isCollapsed
+                                    ? "truncate lg:sr-only"
+                                    : "truncate"
+                                }
+                              >
+                                {route.label}
+                              </span>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+              );
+            })
+          )}
         </nav>
 
         <div className="border-t border-[var(--c-border)] p-2.5">

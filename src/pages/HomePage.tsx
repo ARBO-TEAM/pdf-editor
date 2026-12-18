@@ -44,6 +44,7 @@ const GROUP_META: Record<
 
 const QUICK_JUMPS: ReadonlyArray<{ label: string; path: string }> = [
   { label: "Buka di Viewer", path: "/viewer" },
+  { label: "Ukur & Takeoff", path: "/takeoff" },
   { label: "Gabung PDF", path: "/merge" },
   { label: "Pisah Halaman", path: "/split" },
   { label: "Kelola Halaman", path: "/organize" },
