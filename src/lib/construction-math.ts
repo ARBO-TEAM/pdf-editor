@@ -19,6 +19,7 @@ export interface TakeoffUnitItem {
   volumeM3?: number;
   weightTons?: number;
   count?: number;
+  category?: string;
 }
 
 export interface EngineeringStampPreset {
@@ -416,6 +417,7 @@ export function formatTakeoffCsv(
     "Volume Beton (m3)",
     "Estimasi Berat (ton)",
     "Jumlah Unit",
+    "Kategori RAB",
   ];
 
   let totalLengthM = 0;
@@ -471,6 +473,7 @@ export function formatTakeoffCsv(
       volumeM3 !== undefined ? volumeM3.toFixed(3) : "",
       weightTons !== undefined ? weightTons.toFixed(3) : "",
       count !== undefined ? String(count) : "",
+      item.category ?? "",
     ]);
   });
 
@@ -486,7 +489,62 @@ export function formatTakeoffCsv(
     totalVolumeM3.toFixed(3),
     totalWeightTons.toFixed(3),
     String(totalCount),
+    "",
   ]);
 
   return rows.map((row) => row.map(escapeCsvCell).join(",")).join("\n");
+}
+
+export const TAKEOFF_RAB_CATEGORIES = [
+  "Umum",
+  "Pondasi",
+  "Panel Dinding Precast",
+  "Kolom & Balok",
+  "Slab & Topping",
+  "Grouting & Joint",
+] as const;
+
+export interface TakeoffCategorySummary {
+  category: string;
+  items: number;
+  lengthM: number;
+  areaSqM: number;
+  volumeM3: number;
+  weightTons: number;
+  count: number;
+}
+
+export function summarizeTakeoffByCategory(
+  items: ReadonlyArray<TakeoffUnitItem>,
+): TakeoffCategorySummary[] {
+  const map = new Map<string, TakeoffCategorySummary>();
+  for (const item of items) {
+    const category = item.category?.trim() || "Umum";
+    let row = map.get(category);
+    if (!row) {
+      row = {
+        category,
+        items: 0,
+        lengthM: 0,
+        areaSqM: 0,
+        volumeM3: 0,
+        weightTons: 0,
+        count: 0,
+      };
+      map.set(category, row);
+    }
+    row.items += 1;
+    row.lengthM += Number.isFinite(item.lengthMm)
+      ? (item.lengthMm ?? 0) / 1000
+      : 0;
+    row.areaSqM += Number.isFinite(item.areaSqM) ? (item.areaSqM ?? 0) : 0;
+    row.volumeM3 += Number.isFinite(item.volumeM3) ? (item.volumeM3 ?? 0) : 0;
+    row.weightTons += Number.isFinite(item.weightTons)
+      ? (item.weightTons ?? 0)
+      : 0;
+    row.count += Number.isFinite(item.count) ? (item.count ?? 0) : 0;
+  }
+  return Array.from(map.values()).sort((a, b) =>
+    a.category.localeCompare(b.category, "id"),
+  );
 }

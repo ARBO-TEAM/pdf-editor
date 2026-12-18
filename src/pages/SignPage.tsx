@@ -2,6 +2,7 @@ import {
   AlertCircle,
   Calendar,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Loader2,
@@ -19,6 +20,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -32,7 +34,10 @@ import {
   type ActiveDocument,
   useActiveDocument,
 } from "../context/ActiveDocumentContext";
+import { useZodForm } from "../hooks/useZodForm";
+import { parsePageRanges } from "../lib/pdf-math";
 import { loadPdfDocument, renderPageToCanvas } from "../lib/pdf-worker";
+import { pageRangeSchema, parafAllPagesSchema } from "../lib/schemas";
 import {
   removeBackgroundAi,
   removePaperBackgroundCanvas,
@@ -165,6 +170,55 @@ export function SignPage() {
   const drawCanvasRef = useRef<HTMLCanvasElement>(null);
   const isDrawingRef = useRef(false);
   const pageCanvasRef = useRef<HTMLCanvasElement>(null);
+
+  const [parafOpen, setParafOpen] = useState(false);
+  const [outputKind, setOutputKind] = useState<"signed" | "paraf">("signed");
+  const [isApplyingParaf, setIsApplyingParaf] = useState(false);
+  const parafForm = useZodForm(parafAllPagesSchema, {
+    mode: "all",
+    rangeText: "",
+    position: "bottom-right",
+    widthPt: 60,
+    marginPt: 24,
+    addMeteraiGuide: false,
+  });
+  const parafValues = parafForm.values;
+  const parafId = useId();
+
+  const parafSelection = useMemo((): {
+    pages: number[];
+    error: string | null;
+  } => {
+    if (numPages < 1) return { pages: [], error: null };
+    const all = Array.from({ length: numPages }, (_, i) => i + 1);
+    if (parafValues.mode === "all") return { pages: all, error: null };
+    if (parafValues.mode === "except-first") {
+      return { pages: all.slice(1), error: null };
+    }
+    const text = parafValues.rangeText.trim();
+    if (!text) return { pages: [], error: "Rentang halaman wajib diisi." };
+    if (!pageRangeSchema(numPages).safeParse(text).success) {
+      return {
+        pages: [],
+        error: `Rentang tidak valid. Contoh: 1-3, 5 (maks. ${numPages}).`,
+      };
+    }
+    try {
+      return { pages: parsePageRanges(text, numPages), error: null };
+    } catch (err) {
+      return {
+        pages: [],
+        error: err instanceof Error ? err.message : "Rentang tidak valid.",
+      };
+    }
+  }, [numPages, parafValues.mode, parafValues.rangeText]);
+
+  const canApplyParaf =
+    Boolean(docState && activeDataUrl) &&
+    parafForm.isValid &&
+    parafSelection.pages.length > 0 &&
+    !parafSelection.error &&
+    !isApplyingParaf;
 
   const sigNameId = useId();
   const typedTextId = useId();
@@ -559,6 +613,7 @@ export function SignPage() {
 
       const saved = await pdfDoc.save();
       setOutputBytes(saved);
+      setOutputKind("signed");
       toast.success("Tanda tangan berhasil ditempel ke PDF");
     } catch (err) {
       const message =
@@ -569,6 +624,76 @@ export function SignPage() {
       toast.error(message);
     } finally {
       setIsEmbedding(false);
+    }
+  };
+
+  const handleApplyParaf = async () => {
+    if (!docState || !activeDataUrl || !canApplyParaf) return;
+    setIsApplyingParaf(true);
+    setErrorMsg(null);
+    try {
+      const pdfDoc = await PDFDocument.load(docState.buffer);
+      const image = await embedSignatureImage(pdfDoc, activeDataUrl);
+      const font = await pdfDoc.embedFont(StandardFonts.Helvetica);
+      const pages = pdfDoc.getPages();
+      const { position, widthPt, marginPt } = parafValues;
+      const isRight = position.endsWith("right");
+      const isTop = position.startsWith("top");
+      const drawW = widthPt;
+      const drawH = drawW * (image.height / Math.max(1, image.width));
+
+      for (const pageNo of parafSelection.pages) {
+        const page = pages[pageNo - 1];
+        if (!page) continue;
+        const { width, height } = page.getSize();
+        page.drawImage(image, {
+          x: isRight ? width - marginPt - drawW : marginPt,
+          y: isTop ? height - marginPt - drawH : marginPt,
+          width: drawW,
+          height: drawH,
+        });
+      }
+
+      if (parafValues.addMeteraiGuide) {
+        const last = pages[pages.length - 1];
+        if (last) {
+          const guideW = 80;
+          const guideH = 60;
+          const { width } = last.getSize();
+          const gx = isRight ? marginPt : width - marginPt - guideW;
+          last.drawRectangle({
+            x: gx,
+            y: marginPt,
+            width: guideW,
+            height: guideH,
+            borderColor: rgb(0.6, 0.65, 0.75),
+            borderWidth: 0.75,
+            borderOpacity: 0.7,
+            borderDashArray: [4, 3],
+          });
+          const label = "Area Meterai";
+          const size = 8;
+          last.drawText(label, {
+            x: gx + (guideW - font.widthOfTextAtSize(label, size)) / 2,
+            y: marginPt + guideH / 2 - size / 2,
+            size,
+            font,
+            color: rgb(0.55, 0.6, 0.7),
+            opacity: 0.8,
+          });
+        }
+      }
+
+      setOutputBytes(await pdfDoc.save());
+      setOutputKind("paraf");
+      toast.success(`Paraf ditempel di ${parafSelection.pages.length} halaman`);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : "Gagal menempelkan paraf.";
+      setErrorMsg(message);
+      toast.error(message);
+    } finally {
+      setIsApplyingParaf(false);
     }
   };
 
@@ -969,6 +1094,180 @@ export function SignPage() {
               <span>Tempelkan ke PDF</span>
             </button>
           </div>
+
+          <div className="space-y-3 border-t border-slate-800 pt-4">
+            <button
+              type="button"
+              onClick={() => setParafOpen((o) => !o)}
+              aria-expanded={parafOpen}
+              aria-controls={`${parafId}-panel`}
+              className="flex w-full items-center justify-between text-xs font-semibold text-slate-200"
+            >
+              <span>Paraf Banyak Halaman</span>
+              <ChevronDown
+                className={`h-4 w-4 transition-transform ${parafOpen ? "rotate-180" : ""}`}
+              />
+            </button>
+            {parafOpen && (
+              <div id={`${parafId}-panel`} className="space-y-3">
+                <div>
+                  <label
+                    htmlFor={`${parafId}-mode`}
+                    className="mb-1 block text-xs font-medium text-slate-300"
+                  >
+                    Mode halaman
+                  </label>
+                  <select
+                    id={`${parafId}-mode`}
+                    value={parafValues.mode}
+                    onChange={(e) =>
+                      parafForm.setField(
+                        "mode",
+                        e.target.value as typeof parafValues.mode,
+                      )
+                    }
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"
+                  >
+                    <option value="all">Semua halaman</option>
+                    <option value="range">Rentang halaman</option>
+                    <option value="except-first">
+                      Semua kecuali halaman 1
+                    </option>
+                  </select>
+                </div>
+                {parafValues.mode === "range" && (
+                  <div>
+                    <label
+                      htmlFor={`${parafId}-range`}
+                      className="mb-1 block text-xs font-medium text-slate-300"
+                    >
+                      Rentang (mis. 1-3, 5)
+                    </label>
+                    <input
+                      id={`${parafId}-range`}
+                      type="text"
+                      value={parafValues.rangeText}
+                      onChange={(e) =>
+                        parafForm.setField("rangeText", e.target.value)
+                      }
+                      className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+                )}
+                {(parafSelection.error || parafForm.fieldErrors.rangeText) && (
+                  <p role="alert" className="text-xs text-rose-400">
+                    {parafSelection.error ?? "Rentang maksimal 80 karakter."}
+                  </p>
+                )}
+                <div>
+                  <label
+                    htmlFor={`${parafId}-pos`}
+                    className="mb-1 block text-xs font-medium text-slate-300"
+                  >
+                    Posisi paraf
+                  </label>
+                  <select
+                    id={`${parafId}-pos`}
+                    value={parafValues.position}
+                    onChange={(e) =>
+                      parafForm.setField(
+                        "position",
+                        e.target.value as typeof parafValues.position,
+                      )
+                    }
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"
+                  >
+                    <option value="bottom-right">Kanan bawah</option>
+                    <option value="bottom-left">Kiri bawah</option>
+                    <option value="top-right">Kanan atas</option>
+                    <option value="top-left">Kiri atas</option>
+                  </select>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label
+                      htmlFor={`${parafId}-width`}
+                      className="mb-1 block text-xs font-medium text-slate-300"
+                    >
+                      Lebar (pt)
+                    </label>
+                    <input
+                      id={`${parafId}-width`}
+                      type="number"
+                      min={24}
+                      max={160}
+                      value={parafValues.widthPt}
+                      onChange={(e) =>
+                        parafForm.setField("widthPt", Number(e.target.value))
+                      }
+                      className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+                    />
+                    {parafForm.fieldErrors.widthPt && (
+                      <p role="alert" className="mt-1 text-xs text-rose-400">
+                        Lebar 24 sampai 160 pt.
+                      </p>
+                    )}
+                  </div>
+                  <div>
+                    <label
+                      htmlFor={`${parafId}-margin`}
+                      className="mb-1 block text-xs font-medium text-slate-300"
+                    >
+                      Margin (pt)
+                    </label>
+                    <input
+                      id={`${parafId}-margin`}
+                      type="number"
+                      min={8}
+                      max={80}
+                      value={parafValues.marginPt}
+                      onChange={(e) =>
+                        parafForm.setField("marginPt", Number(e.target.value))
+                      }
+                      className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+                    />
+                    {parafForm.fieldErrors.marginPt && (
+                      <p role="alert" className="mt-1 text-xs text-rose-400">
+                        Margin 8 sampai 80 pt.
+                      </p>
+                    )}
+                  </div>
+                </div>
+                <label
+                  htmlFor={`${parafId}-meterai`}
+                  className="flex cursor-pointer items-center gap-2.5 text-xs text-slate-200"
+                >
+                  <input
+                    id={`${parafId}-meterai`}
+                    type="checkbox"
+                    checked={parafValues.addMeteraiGuide}
+                    onChange={(e) =>
+                      parafForm.setField("addMeteraiGuide", e.target.checked)
+                    }
+                    className="h-4 w-4 rounded border-slate-600 accent-indigo-500"
+                  />
+                  <span>Tampilkan panduan area Meterai</span>
+                </label>
+                <p className="text-[11px] text-slate-400">
+                  Panduan digambar di halaman terakhir, di sudut bawah yang
+                  berlawanan dengan paraf.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void handleApplyParaf()}
+                  disabled={!canApplyParaf}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-500 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-indigo-600 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {isApplyingParaf ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Check className="h-4 w-4" />
+                  )}
+                  <span>Terapkan Paraf ke Banyak Halaman</span>
+                </button>
+              </div>
+            )}
+          </div>
         </section>
 
         <section className="space-y-4">
@@ -1067,7 +1366,7 @@ export function SignPage() {
             <OutputRelayBar
               outputBytes={outputBytes}
               sourceName={docState.name}
-              defaultSuffix="signed"
+              defaultSuffix={outputKind === "paraf" ? "paraf" : "signed"}
               pageCount={numPages}
               currentTool="/sign"
             />

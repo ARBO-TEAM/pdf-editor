@@ -115,6 +115,12 @@ const ConvertPage = lazyPage(
   "ConvertPage",
 );
 const OcrPage = lazyPage(() => import("./pages/OcrPage"), "OcrPage");
+const AuditPage = lazyPage(() => import("./pages/AuditPage"), "AuditPage");
+const BatchPage = lazyPage(() => import("./pages/BatchPage"), "BatchPage");
+const FormBuilderPage = lazyPage(
+  () => import("./pages/FormBuilderPage"),
+  "FormBuilderPage",
+);
 
 const ROUTE_COMPONENTS: Record<string, LazyExoticComponent<ComponentType>> = {
   "/": HomePage,
@@ -140,6 +146,9 @@ const ROUTE_COMPONENTS: Record<string, LazyExoticComponent<ComponentType>> = {
   "/flatten": FlattenPage,
   "/convert": ConvertPage,
   "/ocr": OcrPage,
+  "/audit": AuditPage,
+  "/batch": BatchPage,
+  "/form-builder": FormBuilderPage,
 };
 
 function RouteFallback() {

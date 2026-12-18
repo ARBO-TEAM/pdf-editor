@@ -33,11 +33,14 @@ const EXPECTED_TOOL_LABELS = [
   "Nomor halaman",
   "Watermark",
   "Isi formulir",
+  "Pembuat Formulir",
   "Redaksi",
   "Kunci",
   "Buka kunci",
   "Metadata",
   "Kompres",
+  "Audit Lelang",
+  "Proses Massal",
   "Ratakan PDF",
   "Konversi",
   "OCR",
@@ -918,7 +921,9 @@ test.describe("PDF Studio E2E", () => {
       takeoffBox.y + takeoffBox.height * 0.4,
     );
 
-    const takeoffTable = page.locator("table");
+    const takeoffTable = page
+      .locator("table")
+      .filter({ hasText: "Hasil Ukur" });
     await expect(takeoffTable).toBeVisible();
     await expect(takeoffTable).toContainText(/\d+\.\d{3} m2/);
     await expect(takeoffTable).toContainText(/\d+\.\d{3} m3/);
@@ -1434,5 +1439,99 @@ test.describe("PDF Studio E2E", () => {
     await expect(page.getByLabel("Bawah Tengah")).toHaveValue(
       "Hal {page} dari {total}",
     );
+  });
+
+  test("11. New modules: Audit Lelang, Proses Massal ZIP, Pembuat Formulir, bookmarks, paraf banyak halaman", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+
+    await page.goto("/");
+    const nav = page.getByRole("navigation", { name: "Navigasi alat PDF" });
+    for (const label of ["Audit Lelang", "Proses Massal", "Pembuat Formulir"]) {
+      await expect(
+        nav.getByRole("button", { name: label, exact: true }),
+      ).toBeVisible();
+    }
+
+    const cleanPdf = await createTextPdf([
+      "Dokumen penawaran lelang dengan teks yang cukup panjang untuk audit",
+    ]);
+    const scanLikePdf = await createTextPdf([""], {
+      author: "Budi Santoso",
+    });
+
+    await page.goto("/audit");
+    await expect(
+      page.getByRole("heading", { name: "Audit Kesiapan Lelang" }),
+    ).toBeVisible();
+    const auditInput = page.locator('input[type="file"]').first();
+    await auditInput.setInputFiles([
+      { name: "siap.pdf", mimeType: "application/pdf", buffer: cleanPdf },
+      { name: "scan.pdf", mimeType: "application/pdf", buffer: scanLikePdf },
+    ]);
+    await expect(page.getByText("siap.pdf", { exact: true })).toBeVisible();
+    await expect(page.getByText("scan.pdf", { exact: true })).toBeVisible();
+    await expect(page.getByText(/Scan tanpa teks OCR/).first()).toBeVisible();
+    await expect(
+      page.getByText(/Metadata identitas masih tersimpan/).first(),
+    ).toBeVisible();
+    const csvDownload = page.waitForEvent("download");
+    await page.getByRole("button", { name: /Unduh Laporan/ }).click();
+    const csvFile = await csvDownload;
+    expect(csvFile.suggestedFilename()).toMatch(/\.csv$/);
+
+    await page.goto("/batch");
+    await page
+      .locator('input[type="file"]')
+      .first()
+      .setInputFiles([
+        { name: "a.pdf", mimeType: "application/pdf", buffer: cleanPdf },
+        { name: "b.pdf", mimeType: "application/pdf", buffer: cleanPdf },
+      ]);
+    await expect(page.getByText("a.pdf", { exact: true })).toBeVisible();
+    await page.getByLabel("Watermark", { exact: true }).check();
+    await page.getByLabel("Teks watermark").fill("DOKUMEN PENAWARAN");
+    await page.getByRole("button", { name: "Jalankan", exact: true }).click();
+    const batchRelay = page.getByRole("region", {
+      name: "Hasil proses dan estafet alat",
+    });
+    await expect(batchRelay).toBeVisible({ timeout: 30000 });
+    const batchDownload = page.waitForEvent("download");
+    await batchRelay
+      .getByRole("button", { name: "Unduh", exact: true })
+      .click();
+    expect((await batchDownload).suggestedFilename()).toMatch(/\.zip$/);
+
+    await page.goto("/form-builder");
+    await uploadPdf(
+      page.locator('input[type="file"]').first(),
+      cleanPdf,
+      "checklist.pdf",
+    );
+    await page.getByRole("button", { name: /Checklist Pre-Pour/ }).click();
+    await expect(page.getByText("PrePour_Bekisting_OK").first()).toBeVisible();
+    await page.getByRole("button", { name: /Simpan Formulir/ }).click();
+    const formDl = await downloadFromRelayBar(page);
+    const formDoc = await PDFDocument.load(formDl.bytes);
+    const fieldNames = formDoc
+      .getForm()
+      .getFields()
+      .map((f) => f.getName());
+    expect(fieldNames).toContain("PrePour_Bekisting_OK");
+    expect(fieldNames.length).toBeGreaterThanOrEqual(6);
+
+    await page.goto("/merge");
+    await page
+      .getByRole("tab", { name: /Paket Dokumen \(Lelang \/ PHO\)/ })
+      .click();
+    await expect(
+      page.getByLabel("Tambahkan bookmark PDF (navigasi cepat)"),
+    ).toBeChecked();
+
+    expect(consoleErrors).toEqual([]);
   });
 });

@@ -28,6 +28,7 @@ import {
   LPSE_LIMITS_MB,
 } from "../lib/indonesian-standards";
 import { dataPackConfigSchema, pdfFileSchema } from "../lib/schemas";
+import { applyPdfOutlines } from "../lib/pdf-outlines";
 import { buildTenderPackPdf, type PackSlotInputItem } from "../lib/tender-pack";
 
 type MergeTab = "free" | "pack";
@@ -62,6 +63,8 @@ export function MergePage() {
   const [items, setItems] = useState<MergeItem[]>([]);
   const [isAdding, setIsAdding] = useState(false);
   const [isMerging, setIsMerging] = useState(false);
+  const [freeAddOutlines, setFreeAddOutlines] = useState(true);
+  const [packAddOutlines, setPackAddOutlines] = useState(true);
   const [outputBytes, setOutputBytes] = useState<Uint8Array | null>(null);
   const [mergedPageCount, setMergedPageCount] = useState<number>(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -177,8 +180,13 @@ export function MergePage() {
     try {
       const merged = await PDFDocument.create();
       let totalPages = 0;
+      const outlineEntries: Array<{ title: string; pageIndex: number }> = [];
 
       for (const item of items) {
+        outlineEntries.push({
+          title: item.name.replace(/\.[^./\\]+$/, ""),
+          pageIndex: totalPages,
+        });
         const src = await PDFDocument.load(item.buffer);
         const copied = await merged.copyPages(src, src.getPageIndices());
         for (const page of copied) {
@@ -187,6 +195,9 @@ export function MergePage() {
         totalPages += copied.length;
       }
 
+      if (freeAddOutlines) {
+        applyPdfOutlines(merged, outlineEntries);
+      }
       const bytes = await merged.save();
       setMergedPageCount(totalPages);
       setOutputBytes(bytes);
@@ -349,7 +360,9 @@ export function MergePage() {
         slot,
         items: slotFiles[slot.id] ?? [],
       }));
-      const result = await buildTenderPackPdf(slotGroups, packForm.values);
+      const result = await buildTenderPackPdf(slotGroups, packForm.values, {
+        addOutlines: packAddOutlines,
+      });
       setPackOutputBytes(result.bytes);
       setPackPageCount(result.totalPages);
 
@@ -546,6 +559,14 @@ export function MergePage() {
                 ))}
               </ul>
 
+              <label className="flex items-center gap-2 pt-2 text-sm text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={freeAddOutlines}
+                  onChange={(e) => setFreeAddOutlines(e.target.checked)}
+                />
+                Tambahkan bookmark PDF (navigasi cepat)
+              </label>
               <div className="flex items-center justify-between pt-2">
                 <p className="text-xs text-slate-400">
                   {items.length < 2
@@ -902,6 +923,14 @@ export function MergePage() {
               </p>
             )}
 
+            <label className="flex items-center gap-2 pt-2 text-sm text-slate-300">
+              <input
+                type="checkbox"
+                checked={packAddOutlines}
+                onChange={(e) => setPackAddOutlines(e.target.checked)}
+              />
+              Tambahkan bookmark PDF (navigasi cepat)
+            </label>
             <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
               <p className="text-xs text-slate-400">
                 Stempel Bates bottom-right:{" "}

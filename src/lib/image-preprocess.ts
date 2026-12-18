@@ -3,8 +3,10 @@ export type ScanPreprocessMode = "none" | "contrast" | "bw";
 export async function preprocessScanPng(
   pngBytes: Uint8Array,
   mode: ScanPreprocessMode,
+  skewDeg = 0,
 ): Promise<Uint8Array> {
-  if (mode === "none") {
+  const hasSkew = Math.abs(skewDeg) >= 0.05;
+  if (mode === "none" && !hasSkew) {
     return pngBytes;
   }
 
@@ -20,7 +22,16 @@ export async function preprocessScanPng(
       throw new Error("Konteks kanvas 2D tidak tersedia.");
     }
 
-    ctx.drawImage(bitmap, 0, 0);
+    if (hasSkew) {
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.translate(canvas.width / 2, canvas.height / 2);
+      ctx.rotate((skewDeg * Math.PI) / 180);
+      ctx.drawImage(bitmap, -bitmap.width / 2, -bitmap.height / 2);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+    } else {
+      ctx.drawImage(bitmap, 0, 0);
+    }
     const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
     const data = imageData.data;
 

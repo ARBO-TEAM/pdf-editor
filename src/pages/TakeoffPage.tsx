@@ -47,6 +47,8 @@ import {
   measurePolygonAreaSqM,
   measurePolylineMm,
   measureSegmentMm,
+  summarizeTakeoffByCategory,
+  TAKEOFF_RAB_CATEGORIES,
   type NormPoint,
   type TakeoffUnitItem,
   type TakeoffUnitKind,
@@ -552,6 +554,8 @@ export function TakeoffPage() {
   const thicknessId = useId();
   const densityId = useId();
   const pieceMarkId = useId();
+  const categoryId = useId();
+  const [rabCategory, setRabCategory] = useState<string>("Umum");
 
   const calibrationForm = useZodForm(scaleCalibrationSchema, {
     mode: "two-point",
@@ -894,6 +898,7 @@ export function TakeoffPage() {
         kind: "length",
         label: `Garis #${seq}`,
         pieceMark,
+        category: rabCategory,
         lengthMm,
         points: cleanPoints,
         colorHex: TOOL_COLORS.length,
@@ -907,6 +912,7 @@ export function TakeoffPage() {
       activeCalibration,
       configForm.isValid,
       configForm.values.pieceMark,
+      rabCategory,
       pageSizePt.width,
       pageSizePt.height,
       items,
@@ -959,6 +965,7 @@ export function TakeoffPage() {
         kind: "area",
         label: `Area #${seq}`,
         pieceMark,
+        category: rabCategory,
         areaSqM,
         thicknessMm,
         volumeM3,
@@ -977,6 +984,7 @@ export function TakeoffPage() {
       configForm.values.thicknessMm,
       configForm.values.densityTonPerM3,
       configForm.values.pieceMark,
+      rabCategory,
       pageSizePt.width,
       pageSizePt.height,
       items,
@@ -1048,6 +1056,7 @@ export function TakeoffPage() {
         kind: "count",
         label: `Unit #${sameMarkCount}`,
         pieceMark,
+        category: rabCategory,
         count: 1,
         points: [pt],
         colorHex: TOOL_COLORS.count,
@@ -1795,6 +1804,27 @@ export function TakeoffPage() {
                 </p>
               )}
             </div>
+
+            <div>
+              <label
+                htmlFor={categoryId}
+                className="mb-1 block text-xs font-medium text-[var(--c-ink-soft)]"
+              >
+                Kategori RAB
+              </label>
+              <select
+                id={categoryId}
+                value={rabCategory}
+                onChange={(e) => setRabCategory(e.target.value)}
+                className="w-full rounded-xl border border-[var(--c-border-strong)] bg-[var(--c-bg)] px-3 py-2 text-sm text-[var(--c-ink)]"
+              >
+                {TAKEOFF_RAB_CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
           </section>
 
           {/* Main Workbench: Tools Sidebar + Canvas */}
@@ -2106,6 +2136,51 @@ export function TakeoffPage() {
                     {mark}: {qty} unit
                   </span>
                 ))}
+              </div>
+            )}
+
+            {items.length > 0 && (
+              <div className="overflow-x-auto border-t border-[var(--c-border)] pt-3">
+                <h3 className="mb-2 text-xs font-semibold text-[var(--c-ink)]">
+                  Rekap per Kategori
+                </h3>
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[var(--c-border)] text-[var(--c-ink-muted)]">
+                      <th className="py-2 pr-3 font-medium">Kategori</th>
+                      <th className="py-2 pr-3 font-medium">Item</th>
+                      <th className="py-2 pr-3 font-medium">Panjang (m)</th>
+                      <th className="py-2 pr-3 font-medium">Luas (m2)</th>
+                      <th className="py-2 pr-3 font-medium">Volume (m3)</th>
+                      <th className="py-2 pr-3 font-medium">Berat (ton)</th>
+                      <th className="py-2 pr-3 font-medium">Unit</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {summarizeTakeoffByCategory(items).map((row) => (
+                      <tr
+                        key={row.category}
+                        className="border-b border-[var(--c-border)] text-[var(--c-ink)]"
+                      >
+                        <td className="py-1.5 pr-3">{row.category}</td>
+                        <td className="py-1.5 pr-3">{row.items}</td>
+                        <td className="py-1.5 pr-3">
+                          {row.lengthM.toFixed(2)}
+                        </td>
+                        <td className="py-1.5 pr-3">
+                          {row.areaSqM.toFixed(2)}
+                        </td>
+                        <td className="py-1.5 pr-3">
+                          {row.volumeM3.toFixed(3)}
+                        </td>
+                        <td className="py-1.5 pr-3">
+                          {row.weightTons.toFixed(3)}
+                        </td>
+                        <td className="py-1.5 pr-3">{row.count}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             )}
 

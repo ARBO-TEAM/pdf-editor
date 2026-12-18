@@ -384,6 +384,7 @@ describe("formatTakeoffCsv", () => {
           thicknessMm: 200,
           volumeM3: 2.5,
           weightTons: 6.0,
+          category: "Slab & Topping",
         },
         {
           id: "3",
@@ -400,7 +401,7 @@ describe("formatTakeoffCsv", () => {
     const lines = csv.split("\n");
     expect(lines).toHaveLength(5);
     expect(lines[0]).toBe(
-      "No,Dokumen,Halaman,Tipe,Piece Mark / Label,Panjang (m),Luas (m2),Tebal (mm),Volume Beton (m3),Estimasi Berat (ton),Jumlah Unit",
+      "No,Dokumen,Halaman,Tipe,Piece Mark / Label,Panjang (m),Luas (m2),Tebal (mm),Volume Beton (m3),Estimasi Berat (ton),Jumlah Unit,Kategori RAB",
     );
 
     // Check RFC-4180 quote and comma escaping
@@ -409,13 +410,13 @@ describe("formatTakeoffCsv", () => {
     expect(lines[1]).toContain(",6.250,");
 
     expect(lines[2]).toBe(
-      '2,"Shop, Drawing ""Rev A"".pdf",2,area,PC-12 - Slab Panel,,12.500,200,2.500,6.000,',
+      '2,"Shop, Drawing ""Rev A"".pdf",2,area,PC-12 - Slab Panel,,12.500,200,2.500,6.000,,Slab & Topping',
     );
 
     expect(lines[3]).toBe(
-      '3,"Shop, Drawing ""Rev A"".pdf",2,count,ANG-01 - Angkur,,,,,,8',
+      '3,"Shop, Drawing ""Rev A"".pdf",2,count,ANG-01 - Angkur,,,,,,8,',
     );
 
-    expect(lines[4]).toBe("TOTAL,,,,,6.250,12.500,,2.500,6.000,8");
+    expect(lines[4]).toBe("TOTAL,,,,,6.250,12.500,,2.500,6.000,8,");
   });
 });

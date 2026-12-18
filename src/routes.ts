@@ -135,6 +135,14 @@ export const APP_ROUTES: AppRoute[] = [
     keywords: ["form", "acroform", "formulir", "isi"],
   },
   {
+    path: "/form-builder",
+    label: "Pembuat Formulir",
+    group: "EDIT",
+    description:
+      "Tambahkan kolom isian, kotak centang, dan dropdown ke PDF datar untuk checklist QC",
+    keywords: ["builder", "checklist", "qc", "itp", "formulir", "kolom"],
+  },
+  {
     path: "/redact",
     label: "Redaksi",
     group: "KEAMANAN",
@@ -168,6 +176,22 @@ export const APP_ROUTES: AppRoute[] = [
     group: "OPTIMASI",
     description: "Perkecil ukuran file PDF dengan kontrol kualitas gambar",
     keywords: ["compress", "optimize", "kompres", "kecilkan", "ukuran"],
+  },
+  {
+    path: "/audit",
+    label: "Audit Lelang",
+    group: "OPTIMASI",
+    description:
+      "Cek kesiapan unggah LPSE: ukuran, kata sandi, teks OCR, dan metadata banyak file sekaligus",
+    keywords: ["audit", "lelang", "lpse", "spse", "preflight", "pho", "cek"],
+  },
+  {
+    path: "/batch",
+    label: "Proses Massal",
+    group: "OPTIMASI",
+    description:
+      "Kompres, watermark, header, ratakan, atau kunci banyak PDF sekaligus lalu unduh ZIP",
+    keywords: ["batch", "massal", "zip", "folder", "banyak", "bulk"],
   },
   {
     path: "/flatten",

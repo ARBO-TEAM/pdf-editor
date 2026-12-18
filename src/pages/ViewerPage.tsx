@@ -32,6 +32,48 @@ const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 3;
 const ZOOM_STEP = 0.25;
 
+interface BookmarkEntry {
+  title: string;
+  depth: number;
+  page: number | null;
+}
+
+async function resolveOutlineDest(
+  proxy: PDFDocumentProxy,
+  dest: unknown,
+): Promise<number | null> {
+  try {
+    const resolved =
+      typeof dest === "string" ? await proxy.getDestination(dest) : dest;
+    if (!Array.isArray(resolved) || resolved.length === 0) return null;
+    const ref = resolved[0];
+    if (typeof ref === "number") return ref + 1;
+    return (await proxy.getPageIndex(ref)) + 1;
+  } catch {
+    return null;
+  }
+}
+
+async function loadBookmarks(
+  proxy: PDFDocumentProxy,
+): Promise<BookmarkEntry[]> {
+  const outline = await proxy.getOutline();
+  if (!outline) return [];
+  const out: BookmarkEntry[] = [];
+  const walk = async (items: typeof outline, depth: number) => {
+    for (const item of items) {
+      out.push({
+        title: item.title,
+        depth,
+        page: await resolveOutlineDest(proxy, item.dest),
+      });
+      if (item.items?.length) await walk(item.items, depth + 1);
+    }
+  };
+  await walk(outline, 0);
+  return out;
+}
+
 interface LoadedViewerDoc {
   name: string;
   buffer: ArrayBuffer;
@@ -175,6 +217,27 @@ export function ViewerPage() {
   const clampZoom = useCallback((next: number) => {
     return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(next * 100) / 100));
   }, []);
+
+  const [bookmarks, setBookmarks] = useState<BookmarkEntry[]>([]);
+  const [bookmarkOpen, setBookmarkOpen] = useState(true);
+
+  useEffect(() => {
+    if (!docState) {
+      setBookmarks([]);
+      return;
+    }
+    let cancelled = false;
+    loadBookmarks(docState.proxy)
+      .then((items) => {
+        if (!cancelled) setBookmarks(items);
+      })
+      .catch(() => {
+        if (!cancelled) setBookmarks([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [docState]);
 
   const goToPage = useCallback(
     (page: number) => {
@@ -649,18 +712,58 @@ export function ViewerPage() {
         )}
       </section>
 
-      <div className="relative flex min-h-[60vh] items-start justify-center overflow-auto rounded-2xl border border-slate-800/80 bg-slate-950/80 p-6">
-        {isRendering && (
-          <div className="absolute right-4 top-4 z-10 inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1 text-xs text-indigo-300">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            <span>Merender...</span>
-          </div>
-        )}
-        <canvas
-          ref={canvasRef}
-          aria-label={`Pratinjau halaman ${currentPage} dari ${docState.numPages}`}
-          className="rounded-lg bg-white shadow-2xl"
-        />
+      <div className="flex flex-col gap-4 lg:flex-row">
+        <aside className="rounded-2xl border border-slate-800/80 bg-slate-900/60 p-3 lg:w-64 lg:shrink-0">
+          <button
+            type="button"
+            aria-expanded={bookmarkOpen}
+            onClick={() => setBookmarkOpen((v) => !v)}
+            className="w-full text-left text-sm font-semibold text-slate-200"
+          >
+            Bookmark {bookmarkOpen ? "▾" : "▸"}
+          </button>
+          {bookmarkOpen &&
+            (bookmarks.length === 0 ? (
+              <p className="mt-2 text-xs text-slate-400">
+                Dokumen ini tidak memiliki bookmark.
+              </p>
+            ) : (
+              <ul className="mt-2 max-h-[60vh] space-y-1 overflow-y-auto">
+                {bookmarks.map((item, idx) => (
+                  <li key={`${idx}-${item.title}`}>
+                    <button
+                      type="button"
+                      disabled={item.page === null}
+                      onClick={() => item.page !== null && goToPage(item.page)}
+                      style={{ paddingLeft: 8 + item.depth * 12 }}
+                      className="w-full truncate rounded-lg py-1 pr-2 text-left text-xs text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+                      title={item.title}
+                    >
+                      {item.title}
+                      {item.page !== null && (
+                        <span className="ml-1 text-slate-500">
+                          · {item.page}
+                        </span>
+                      )}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ))}
+        </aside>
+        <div className="relative flex min-h-[60vh] min-w-0 flex-1 items-start justify-center overflow-auto rounded-2xl border border-slate-800/80 bg-slate-950/80 p-6">
+          {isRendering && (
+            <div className="absolute right-4 top-4 z-10 inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1 text-xs text-indigo-300">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <span>Merender...</span>
+            </div>
+          )}
+          <canvas
+            ref={canvasRef}
+            aria-label={`Pratinjau halaman ${currentPage} dari ${docState.numPages}`}
+            className="rounded-lg bg-white shadow-2xl"
+          />
+        </div>
       </div>
 
       <OutputRelayBar

@@ -7,6 +7,7 @@ import {
   type TitleBlockEntry,
 } from "./indonesian-standards";
 import { mmToPt } from "./pdf-math";
+import { applyPdfOutlines, type PdfOutlineEntry } from "./pdf-outlines";
 import type { NormalizedTextItem } from "./pdf-worker";
 import { dataPackConfigSchema, titleBlockRegionSchema } from "./schemas";
 
@@ -332,6 +333,7 @@ function drawDividerPage(
 export async function buildTenderPackPdf(
   slotGroups: ReadonlyArray<PackSlotGroup>,
   config: DataPackConfig,
+  options: { addOutlines?: boolean } = {},
 ): Promise<TenderPackBuildResult> {
   const filledGroups = slotGroups.filter((group) => group.items.length > 0);
   if (filledGroups.length === 0) {
@@ -420,6 +422,20 @@ export async function buildTenderPackPdf(
       });
     }
   });
+
+  if (options.addOutlines !== false) {
+    const outlineEntries: PdfOutlineEntry[] = [];
+    if (config.addToc) {
+      outlineEntries.push({ title: "Daftar Isi Paket", pageIndex: 0 });
+    }
+    for (const entry of tocEntries) {
+      outlineEntries.push({
+        title: `${entry.code} - ${entry.label}`,
+        pageIndex: entry.startPage - 1,
+      });
+    }
+    applyPdfOutlines(merged, outlineEntries);
+  }
 
   const bytes = await merged.save();
   return { bytes, totalPages: actualTotal, tocEntries };

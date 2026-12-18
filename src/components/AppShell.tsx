@@ -1,7 +1,10 @@
 import {
   ArrowLeftRight,
+  Boxes,
   ChevronDown,
+  ClipboardCheck,
   ClipboardList,
+  ClipboardPenLine,
   Columns2,
   Crop,
   Eye,
@@ -85,6 +88,9 @@ const ROUTE_ICONS: Record<string, typeof FileText> = {
   "/flatten": Layers2,
   "/convert": ArrowLeftRight,
   "/ocr": ScanText,
+  "/audit": ClipboardCheck,
+  "/batch": Boxes,
+  "/form-builder": ClipboardPenLine,
 };
 
 function getInitialTheme(): ThemeMode {

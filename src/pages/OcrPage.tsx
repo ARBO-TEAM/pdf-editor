@@ -16,7 +16,7 @@ import { extractTablesToCsv } from "../lib/ocr-table";
 import { loadPdfDocument, renderPageToPngBytes } from "../lib/pdf-worker";
 import { ocrSchema } from "../lib/schemas";
 
-type CsvPreset = "table" | "bbs" | "docket";
+type CsvPreset = "table" | "bbs" | "docket" | "rab";
 
 interface OcrFormValues extends Record<string, unknown> {
   languages: Array<"eng" | "ind">;
@@ -88,6 +88,7 @@ export function OcrPage() {
     "pdf",
   );
   const [csvPreset, setCsvPreset] = useState<CsvPreset>("table");
+  const [skewDeg, setSkewDeg] = useState(0);
 
   const { values, fieldErrors, isValid, setField } = useZodForm<OcrFormValues>(
     ocrSchema,
@@ -197,7 +198,11 @@ export function OcrPage() {
           setStageLabel(formatStageLabel("rendering", pageNum));
           setProgress(Math.round((pageNum / pdfProxy.numPages) * 20));
           const rawBytes = await renderPageToPngBytes(pdfProxy, pageNum, 1.5);
-          const bytes = await preprocessScanPng(rawBytes, values.preprocess);
+          const bytes = await preprocessScanPng(
+            rawBytes,
+            values.preprocess,
+            skewDeg,
+          );
           renderedImages.push({ page: pageNum, bytes });
         }
       } finally {
@@ -394,6 +399,34 @@ export function OcrPage() {
             </div>
 
             <div>
+              <label
+                htmlFor="ocr-skew"
+                className="mb-2 block text-xs font-medium text-slate-300"
+              >
+                Luruskan miring (derajat): {skewDeg.toFixed(1)}°
+              </label>
+              <div className="flex items-center gap-3">
+                <input
+                  id="ocr-skew"
+                  type="range"
+                  min={-5}
+                  max={5}
+                  step={0.1}
+                  value={skewDeg}
+                  onChange={(e) => setSkewDeg(Number(e.target.value))}
+                  className="flex-1"
+                />
+                <button
+                  type="button"
+                  onClick={() => setSkewDeg(0)}
+                  className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:border-slate-500"
+                >
+                  Reset
+                </button>
+              </div>
+            </div>
+
+            <div>
               <p className="mb-2 text-xs font-medium text-slate-300">
                 Format Output
               </p>
@@ -465,6 +498,11 @@ export function OcrPage() {
                         id: "docket",
                         title: "Surat Jalan Beton Ready-Mix",
                         desc: "Ekstrak Ref Surat Jalan, Mutu Beton (K-350/fc'), Slump (cm), dan Volume (m3).",
+                      },
+                      {
+                        id: "rab",
+                        title: "RAB / Daftar Kuantitas",
+                        desc: "Ekstrak uraian pekerjaan, satuan, volume, dan harga satuan dari daftar kuantitas.",
                       },
                     ] as const
                   ).map((preset) => (

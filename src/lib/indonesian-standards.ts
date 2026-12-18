@@ -580,9 +580,36 @@ function parseDocketLine(line: string, rowIndex: number): string[] | undefined {
   return [String(rowIndex), ref, grade, slump, volume, note];
 }
 
+function parseRabLine(line: string, rowIndex: number): string[] | undefined {
+  const match =
+    /(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)[ \t]*(m3|m³|m2|m²|m'|m1|bh|unit|kg|ls|set|titik|buah|ton|btg)(?![A-Za-z0-9])/i.exec(
+      line,
+    );
+  if (!match?.[1] || !match[2]) return undefined;
+
+  const volume = parseIndoNumber(match[1]);
+  if (volume === undefined) return undefined;
+
+  const unit = match[2].toLowerCase().replace("³", "3").replace("²", "2");
+  const description = line
+    .replace(match[0], " ")
+    .replace(/^\s*\d{1,3}[.)]?(?=\s)/, " ")
+    .replace(/[|;\t]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  return [
+    String(rowIndex),
+    description,
+    Number.isInteger(volume) ? String(volume) : volume.toFixed(2),
+    unit,
+    "",
+  ];
+}
+
 export function parsePrecastOcrToCsv(
   rawText: string,
-  preset: "bbs" | "docket",
+  preset: "bbs" | "docket" | "rab",
 ): PrecastOcrCsvResult {
   const headers =
     preset === "bbs"
@@ -595,14 +622,16 @@ export function parsePrecastOcrToCsv(
           "Total Panjang (m)",
           "Berat Estimasi (kg)",
         ]
-      : [
-          "Baris",
-          "Ref Surat Jalan / Truk",
-          "Mutu Beton",
-          "Slump (cm)",
-          "Volume (m3)",
-          "Catatan",
-        ];
+      : preset === "rab"
+        ? ["Baris", "Uraian Pekerjaan", "Volume", "Satuan", "Catatan"]
+        : [
+            "Baris",
+            "Ref Surat Jalan / Truk",
+            "Mutu Beton",
+            "Slump (cm)",
+            "Volume (m3)",
+            "Catatan",
+          ];
 
   const lines = rawText
     .split(/\r?\n/)
@@ -616,7 +645,9 @@ export function parsePrecastOcrToCsv(
     const parsed =
       preset === "bbs"
         ? parseBbsLine(line, rowIndex)
-        : parseDocketLine(line, rowIndex);
+        : preset === "rab"
+          ? parseRabLine(line, rowIndex)
+          : parseDocketLine(line, rowIndex);
     if (parsed) {
       dataRows.push(parsed);
     }
@@ -626,6 +657,8 @@ export function parsePrecastOcrToCsv(
     lines.forEach((line, index) => {
       if (preset === "bbs") {
         dataRows.push([String(index + 1), line, "", "", "", "", ""]);
+      } else if (preset === "rab") {
+        dataRows.push([String(index + 1), line, "", "", ""]);
       } else {
         dataRows.push([String(index + 1), "", "", "", "", line]);
       }
@@ -636,4 +669,95 @@ export function parsePrecastOcrToCsv(
     rowCount: dataRows.length,
     csv: rowsToCsv([headers, ...dataRows]),
   };
+}
+
+export interface TenderAuditFileInput {
+  name: string;
+  bytes: number;
+  pageCount: number;
+  isEncrypted: boolean;
+  hasAuthorOrCreator: boolean;
+  sampleTextChars: number;
+  maxPageWidthMm?: number;
+  maxPageHeightMm?: number;
+}
+
+export interface TenderAuditReportRow {
+  name: string;
+  sizeMb: number;
+  lpsePass: boolean;
+  pageCount: number;
+  isEncrypted: boolean;
+  hasMetadata: boolean;
+  needsOcr: boolean;
+  status: "siap" | "perhatian";
+  issues: string[];
+}
+
+export function evaluateTenderAuditRow(
+  input: TenderAuditFileInput,
+  limitMb: number,
+): TenderAuditReportRow {
+  const compliance = checkLpseSizeCompliance(input.bytes, limitMb);
+  const needsOcr = !input.isEncrypted && input.sampleTextChars < 20;
+  const issues: string[] = [];
+
+  if (input.isEncrypted) {
+    issues.push("File masih terkunci kata sandi");
+  }
+  if (!compliance.passed) {
+    issues.push(`Ukuran melebihi batas LPSE ${limitMb} MB`);
+  }
+  if (!input.isEncrypted && input.pageCount <= 0) {
+    issues.push("Halaman kosong / gagal dibaca");
+  }
+  if (needsOcr && input.pageCount > 0) {
+    issues.push("Scan tanpa teks OCR");
+  }
+  if (input.hasAuthorOrCreator) {
+    issues.push("Metadata identitas masih tersimpan");
+  }
+
+  return {
+    name: input.name,
+    sizeMb: compliance.sizeMb,
+    lpsePass: compliance.passed,
+    pageCount: input.pageCount,
+    isEncrypted: input.isEncrypted,
+    hasMetadata: input.hasAuthorOrCreator,
+    needsOcr: needsOcr && input.pageCount > 0,
+    status: issues.length === 0 ? "siap" : "perhatian",
+    issues,
+  };
+}
+
+export function formatTenderAuditCsv(
+  rows: ReadonlyArray<TenderAuditReportRow>,
+  limitMb: number,
+): string {
+  const headers = [
+    "No",
+    "Nama File",
+    "Ukuran (MB)",
+    `Status LPSE (<= ${limitMb} MB)`,
+    "Halaman",
+    "Terkunci",
+    "Perlu OCR",
+    "Metadata Bersih",
+    "Status Audit",
+    "Catatan",
+  ];
+  const body = rows.map((row, index) => [
+    String(index + 1),
+    row.name,
+    row.sizeMb.toFixed(2),
+    row.lpsePass ? "Lolos" : "Melebihi",
+    String(row.pageCount),
+    row.isEncrypted ? "Ya" : "Tidak",
+    row.needsOcr ? "Ya" : "Tidak",
+    row.hasMetadata ? "Tidak" : "Ya",
+    row.status === "siap" ? "Siap Unggah" : "Perlu Perhatian",
+    row.issues.join("; "),
+  ]);
+  return rowsToCsv([headers, ...body]);
 }

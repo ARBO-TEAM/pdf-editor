@@ -189,3 +189,36 @@ export const titleBlockRegionSchema = z.object({
   nw: z.number().min(0.05).max(1),
   nh: z.number().min(0.05).max(1),
 });
+
+export const auditConfigSchema = z.object({
+  limitMb: z.union([z.literal(10), z.literal(20)]),
+});
+
+export const batchPipelineSchema = z.object({
+  enableCompress: z.boolean(),
+  compressLevel: z.enum(["low", "medium", "high"]),
+  limitMb: z.union([z.literal(10), z.literal(20)]),
+  enableWatermark: z.boolean(),
+  watermarkText: z.string().trim().max(120),
+  enableHeaderFooter: z.boolean(),
+  headerRight: z.string().max(120),
+  enableFlatten: z.boolean(),
+  enableProtect: z.boolean(),
+  userPassword: z.string().max(128),
+});
+
+export const formFieldConfigSchema = z.object({
+  fieldName: z.string().trim().min(1).max(60),
+  fieldType: z.enum(["text", "checkbox", "dropdown"]),
+  optionsText: z.string().max(240),
+  fontSize: z.number().min(8).max(24),
+});
+
+export const parafAllPagesSchema = z.object({
+  mode: z.enum(["all", "range", "except-first"]),
+  rangeText: z.string().max(80),
+  position: z.enum(["bottom-right", "bottom-left", "top-right", "top-left"]),
+  widthPt: z.number().min(24).max(160),
+  marginPt: z.number().min(8).max(80),
+  addMeteraiGuide: z.boolean(),
+});
