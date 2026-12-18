@@ -1,8 +1,10 @@
 import {
   Building2,
   FileText,
+  GraduationCap,
   Layers,
   Lock,
+  Palette,
   SlidersHorizontal,
   Wrench,
   X,
@@ -27,8 +29,20 @@ const GROUP_META: Record<
   PROYEK: {
     title: "Proyek & Lelang",
     subtitle:
-      "Takeoff, RAB, Kurva-S, revisi gambar, BAST, laporan, dan audit lelang",
+      "Takeoff, RAB, Kurva-S, revisi gambar, BAST, laporan, JSA K3, dan audit lelang",
     icon: Building2,
+  },
+  "DESAIN & CETAK": {
+    title: "Desain & Percetakan",
+    subtitle:
+      "Booklet lipat, bleed & garis potong, grayscale DPI, dan contact sheet",
+    icon: Palette,
+  },
+  AKADEMIK: {
+    title: "Pelajar & Mahasiswa",
+    subtitle:
+      "Format skripsi, slide catatan, pisah buku scan, dan flashcard belajar",
+    icon: GraduationCap,
   },
   "ATUR HALAMAN": {
     title: "Atur Halaman",

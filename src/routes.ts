@@ -1,5 +1,12 @@
 export type SidebarGroup =
-  "UMUM" | "PROYEK" | "ATUR HALAMAN" | "EDIT" | "KEAMANAN" | "OPTIMASI";
+  | "UMUM"
+  | "PROYEK"
+  | "DESAIN & CETAK"
+  | "AKADEMIK"
+  | "ATUR HALAMAN"
+  | "EDIT"
+  | "KEAMANAN"
+  | "OPTIMASI";
 
 export interface AppRoute {
   path: string;
@@ -12,6 +19,8 @@ export interface AppRoute {
 export const SIDEBAR_GROUPS: readonly SidebarGroup[] = [
   "UMUM",
   "PROYEK",
+  "DESAIN & CETAK",
+  "AKADEMIK",
   "ATUR HALAMAN",
   "EDIT",
   "KEAMANAN",
@@ -110,6 +119,148 @@ export const APP_ROUTES: AppRoute[] = [
       "mingguan",
       "dokumentasi",
       "lapangan",
+    ],
+  },
+  {
+    path: "/jsa",
+    label: "JSA & Izin K3",
+    group: "PROYEK",
+    description:
+      "Susun Job Safety Analysis dan izin kerja berisiko tinggi seperti crane dan kerja ketinggian",
+    keywords: [
+      "jsa",
+      "k3",
+      "rkk",
+      "smk3",
+      "izin kerja",
+      "ptw",
+      "keselamatan",
+      "crane",
+    ],
+  },
+  {
+    path: "/booklet",
+    label: "Booklet Cetak",
+    group: "DESAIN & CETAK",
+    description:
+      "Susun urutan halaman lipat saddle-stitch untuk cetak brosur atau buku bolak-balik",
+    keywords: [
+      "booklet",
+      "imposition",
+      "lipat",
+      "brosur",
+      "saddle",
+      "cetak",
+      "buku",
+    ],
+  },
+  {
+    path: "/bleed",
+    label: "Bleed & Crop Mark",
+    group: "DESAIN & CETAK",
+    description:
+      "Tambahkan area bleed, garis potong sudut, dan tanda registrasi untuk percetakan",
+    keywords: [
+      "bleed",
+      "crop mark",
+      "trim",
+      "registrasi",
+      "percetakan",
+      "desain",
+    ],
+  },
+  {
+    path: "/print-check",
+    label: "Grayscale & Cek DPI",
+    group: "DESAIN & CETAK",
+    description:
+      "Konversi PDF ke grayscale hemat tinta dan periksa resolusi gambar di bawah 300 DPI",
+    keywords: [
+      "grayscale",
+      "hitam putih",
+      "dpi",
+      "resolusi",
+      "preflight",
+      "cetak",
+    ],
+  },
+  {
+    path: "/contact-sheet",
+    label: "Contact Sheet",
+    group: "DESAIN & CETAK",
+    description:
+      "Susun banyak gambar atau halaman PDF menjadi lembar portofolio dan moodboard rapi",
+    keywords: [
+      "contact sheet",
+      "moodboard",
+      "portofolio",
+      "katalog",
+      "grid",
+      "galeri",
+    ],
+  },
+  {
+    path: "/skripsi",
+    label: "Format Skripsi",
+    group: "AKADEMIK",
+    description:
+      "Atur margin 4-4-3-3 cm serta nomor halaman Romawi awal dan Arab isi untuk skripsi",
+    keywords: [
+      "skripsi",
+      "makalah",
+      "tugas akhir",
+      "margin",
+      "romawi",
+      "kampus",
+      "mahasiswa",
+    ],
+  },
+  {
+    path: "/handout",
+    label: "Slide ke Catatan",
+    group: "AKADEMIK",
+    description:
+      "Ubah slide kuliah PDF menjadi lembar belajar dengan baris catatan kosong di sampingnya",
+    keywords: [
+      "slide",
+      "handout",
+      "catatan",
+      "kuliah",
+      "notes",
+      "cornell",
+      "presentasi",
+    ],
+  },
+  {
+    path: "/book-split",
+    label: "Pisah Buku Scan",
+    group: "AKADEMIK",
+    description:
+      "Belah halaman buku scan dua muka menjadi tunggal dan hapus halaman putih kosong otomatis",
+    keywords: [
+      "buku",
+      "scan",
+      "split",
+      "dua muka",
+      "kosong",
+      "blank",
+      "perpustakaan",
+    ],
+  },
+  {
+    path: "/flashcard",
+    label: "Flashcard Belajar",
+    group: "AKADEMIK",
+    description:
+      "Ekstrak istilah dan poin penting PDF menjadi kartu flashcard cetak atau CSV Anki",
+    keywords: [
+      "flashcard",
+      "anki",
+      "kartu belajar",
+      "ringkasan",
+      "belajar",
+      "jurnal",
+      "ujian",
     ],
   },
   {

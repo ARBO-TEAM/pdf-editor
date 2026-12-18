@@ -2,7 +2,7 @@
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { PDFDict, PDFDocument, PDFName, StandardFonts } from "pdf-lib";
+import { PDFDict, PDFDocument, PDFName, rgb, StandardFonts } from "pdf-lib";
 import * as pdfjs from "pdfjs-dist/legacy/build/pdf.mjs";
 import { applyPdfOutlines } from "../src/lib/pdf-outlines";
 
@@ -13,6 +13,8 @@ const STANDARD_FONT_DATA_URL = `${
 const EXPECTED_GROUPS = [
   "UMUM",
   "PROYEK",
+  "DESAIN & CETAK",
+  "AKADEMIK",
   "ATUR HALAMAN",
   "EDIT",
   "KEAMANAN",
@@ -29,6 +31,15 @@ const EXPECTED_TOOL_LABELS = [
   "Tracker Revisi",
   "Pembuat BAST",
   "Laporan Foto",
+  "JSA & Izin K3",
+  "Booklet Cetak",
+  "Bleed & Crop Mark",
+  "Grayscale & Cek DPI",
+  "Contact Sheet",
+  "Format Skripsi",
+  "Slide ke Catatan",
+  "Pisah Buku Scan",
+  "Flashcard Belajar",
   "Gabung",
   "Pisah",
   "Kelola",
@@ -1856,5 +1867,277 @@ test.describe("PDF Studio E2E", () => {
     await expect(page.getByLabel(/Luruskan miring/)).toBeVisible();
 
     expect(consoleErrors).toEqual([]);
+  });
+
+  test("14. JSA K3 & Design/Print modules (JSA, Booklet, Bleed, Grayscale DPI, Contact Sheet)", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => {
+      pageErrors.push(err.message);
+    });
+
+    const permitNo = "PTW-K3-2026-09";
+    await page.goto("/jsa");
+    await expect(
+      page.getByRole("heading", { name: "Pembuat JSA & Izin Kerja K3" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: /Kerja Ketinggian/ }).click();
+    await page.getByLabel("Nomor Izin", { exact: true }).fill(permitNo);
+    await page
+      .getByLabel("Nama Proyek", { exact: true })
+      .fill("Proyek Erection Precast");
+    await page
+      .getByLabel("Lokasi / Zona Kerja", { exact: true })
+      .fill("Zona B Lantai 4");
+    await page
+      .getByLabel("Kontraktor / Subkontraktor", { exact: true })
+      .fill("PT Karya Beton");
+    await page
+      .getByLabel("Pengawas K3 (HSE Officer)", { exact: true })
+      .fill("Budi Santoso");
+    await page
+      .getByLabel("Pelaksana Lapangan", { exact: true })
+      .fill("Andi Wijaya");
+    await page
+      .getByLabel("Penanggung Jawab Area", { exact: true })
+      .fill("Hendra Pratama");
+    await page
+      .getByLabel("Ringkasan Pekerjaan", { exact: true })
+      .fill("Pemasangan panel dinding precast pada ketinggian 8 meter.");
+    await page.getByRole("button", { name: "Buat PDF JSA & Izin K3" }).click();
+    const { bytes: jsaBytes } = await downloadFromRelayBar(page);
+    const jsaText = (await extractPdfPagesText(jsaBytes)).join(" ");
+    expect(jsaText).toContain("JOB SAFETY ANALYSIS");
+    expect(jsaText).toContain(permitNo);
+
+    const sixPagePdf = await createTextPdf([
+      "H1",
+      "H2",
+      "H3",
+      "H4",
+      "H5",
+      "H6",
+    ]);
+    await page.goto("/booklet");
+    await uploadPdf(
+      page.locator('input[type="file"]'),
+      sixPagePdf,
+      "brosur-6hal.pdf",
+    );
+    await expect(
+      page.getByRole("heading", { name: "Urutan Lembar Cetak" }),
+    ).toBeVisible();
+    await expect(page.locator("table tbody tr")).toHaveCount(4);
+    await page.getByRole("button", { name: "Buat PDF Booklet" }).click();
+    const { bytes: bookletBytes } = await downloadFromRelayBar(page);
+    const bookletDoc = await PDFDocument.load(bookletBytes);
+    expect(bookletDoc.getPageCount()).toBe(4);
+
+    const a4Pdf = await createTextPdf(["Desain Brosur A4"], {
+      pageSizes: [[595.28, 841.89]],
+    });
+    await page.goto("/bleed");
+    await uploadPdf(page.locator('input[type="file"]'), a4Pdf, "desain-a4.pdf");
+    await page.getByRole("button", { name: /3 mm Standar Brosur/ }).click();
+    await page
+      .getByRole("button", { name: "Tambahkan Bleed & Garis Potong" })
+      .click();
+    const { bytes: bleedBytes } = await downloadFromRelayBar(page);
+    const bleedDoc = await PDFDocument.load(bleedBytes);
+    expect(bleedDoc.getPageCount()).toBe(1);
+    const bleedSize = bleedDoc.getPage(0).getSize();
+    expect(bleedSize.width).toBeGreaterThan(595.28);
+    expect(bleedSize.height).toBeGreaterThan(841.89);
+
+    const vectorPdf = await createTextPdf(["Dokumen Vektor Preflight"]);
+    await page.goto("/print-check");
+    await uploadPdf(
+      page.locator('input[type="file"]'),
+      vectorPdf,
+      "vektor.pdf",
+    );
+    await page.getByRole("button", { name: "Periksa Resolusi Gambar" }).click();
+    await expect(
+      page.getByText(
+        "PDF berbasis vektor penuh (tajam di semua ukuran cetak).",
+      ),
+    ).toBeVisible();
+    const graySection = page.getByRole("region", {
+      name: "Konversi ke Grayscale atau Hitam Putih",
+    });
+    await graySection
+      .getByRole("button", { name: "150 DPI", exact: true })
+      .click();
+    await graySection
+      .getByRole("button", { name: "Konversi ke Grayscale PDF" })
+      .click();
+    const { bytes: grayBytes } = await downloadFromRelayBar(page);
+    const grayDoc = await PDFDocument.load(grayBytes);
+    expect(grayDoc.getPageCount()).toBe(1);
+
+    const pngBytes = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAADklEQVR4nGP4z8DwH4kBAL7fB/2pY2uLAAAAAElFTkSuQmCC",
+      "base64",
+    );
+    await page.goto("/contact-sheet");
+    await page.locator('input[type="file"][accept*="image/"]').setInputFiles([
+      { name: "mood-1.png", mimeType: "image/png", buffer: pngBytes },
+      { name: "mood-2.png", mimeType: "image/png", buffer: pngBytes },
+    ]);
+    await expect(page.getByText("Daftar Item (2)")).toBeVisible();
+    await page.getByRole("button", { name: "Buat PDF Contact Sheet" }).click();
+    const { bytes: contactSheetBytes } = await downloadFromRelayBar(page);
+    const contactSheetDoc = await PDFDocument.load(contactSheetBytes);
+    expect(contactSheetDoc.getPageCount()).toBe(1);
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("15. Academic & student modules (Format Skripsi, Slide ke Catatan, Pisah Buku Scan, Flashcard Belajar)", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => {
+      pageErrors.push(err.message);
+    });
+
+    const skripsiPdf = await createTextPdf([
+      "Sampul",
+      "Pengesahan",
+      "Kata Pengantar",
+      "BAB I PENDAHULUAN",
+    ]);
+    await page.goto("/skripsi");
+    await uploadPdf(
+      page.locator('input[type="file"]'),
+      skripsiPdf,
+      "naskah-skripsi.pdf",
+    );
+    await expect(page.getByText("Hal 2:").locator("..")).toContainText("ii");
+    await expect(page.getByText("Hal 3:").locator("..")).toContainText("iii");
+    await expect(page.getByText("Hal 4:").locator("..")).toContainText("1");
+    await page.getByRole("button", { name: "Terapkan Format Skripsi" }).click();
+    const { bytes: skripsiBytes } = await downloadFromRelayBar(page);
+    const skripsiTexts = await extractPdfPagesText(skripsiBytes);
+    expect(skripsiTexts).toHaveLength(4);
+    expect(skripsiTexts[1] ?? "").toContain("ii");
+    expect(skripsiTexts[3] ?? "").toContain("1");
+
+    const slidesPdf = await createTextPdf([
+      "Slide 1",
+      "Slide 2",
+      "Slide 3",
+      "Slide 4",
+    ]);
+    await page.goto("/handout");
+    await uploadPdf(
+      page.locator('input[type="file"]'),
+      slidesPdf,
+      "kuliah-4slide.pdf",
+    );
+    await page.getByRole("button", { name: "Buat Lembar Catatan PDF" }).click();
+    const { bytes: handoutBytes } = await downloadFromRelayBar(page);
+    const handoutDoc = await PDFDocument.load(handoutBytes);
+    expect(handoutDoc.getPageCount()).toBe(Math.ceil(4 / 3));
+
+    const scanBookDoc = await PDFDocument.create();
+    const scanFont = await scanBookDoc.embedFont(StandardFonts.HelveticaBold);
+    const spreadPage = scanBookDoc.addPage([1190, 842]);
+    // Dark body blocks ensure page 1 stays well above the 0.4% blank-page ink threshold.
+    spreadPage.drawRectangle({
+      x: 80,
+      y: 200,
+      width: 400,
+      height: 180,
+      color: rgb(0.15, 0.15, 0.15),
+    });
+    spreadPage.drawRectangle({
+      x: 700,
+      y: 200,
+      width: 400,
+      height: 180,
+      color: rgb(0.15, 0.15, 0.15),
+    });
+    spreadPage.drawText("HALAMAN KIRI", {
+      x: 100,
+      y: 700,
+      size: 28,
+      font: scanFont,
+    });
+    spreadPage.drawText("HALAMAN KANAN", {
+      x: 700,
+      y: 700,
+      size: 28,
+      font: scanFont,
+    });
+    scanBookDoc.addPage([595, 842]);
+    const scanBookPdf = Buffer.from(await scanBookDoc.save());
+
+    await page.goto("/book-split");
+    await uploadPdf(
+      page.locator('input[type="file"]'),
+      scanBookPdf,
+      "buku-scan.pdf",
+    );
+    await page.getByRole("button", { name: "Pindai Halaman Kosong" }).click();
+    await expect(
+      page.getByText("1 dari 2 halaman ditandai untuk dihapus"),
+    ).toBeVisible();
+    await expect(page.getByText("Hal. 2")).toBeVisible();
+    await page.getByRole("button", { name: "Proses Buku Scan" }).click();
+    const { bytes: bookSplitBytes } = await downloadFromRelayBar(page);
+    const bookSplitDoc = await PDFDocument.load(bookSplitBytes);
+    expect(bookSplitDoc.getPageCount()).toBe(2);
+
+    const flashcardSrcDoc = await PDFDocument.create();
+    const fcFont = await flashcardSrcDoc.embedFont(StandardFonts.Helvetica);
+    const fcPage = flashcardSrcDoc.addPage([595, 842]);
+    fcPage.drawText(
+      "Beton Pracetak: Elemen beton yang dicetak di pabrik sebelum dipasang.",
+      { x: 48, y: 740, size: 12, font: fcFont },
+    );
+    fcPage.drawText(
+      "Slump Test: Pengujian kelecakan beton segar sebelum pengecoran.",
+      { x: 48, y: 710, size: 12, font: fcFont },
+    );
+    const flashcardSrcPdf = Buffer.from(await flashcardSrcDoc.save());
+
+    await page.goto("/flashcard");
+    await uploadPdf(
+      page.locator('input[type="file"]'),
+      flashcardSrcPdf,
+      "materi-beton.pdf",
+    );
+    await expect(
+      page.getByLabel("Depan (Pertanyaan / Istilah)").first(),
+    ).toHaveValue("Beton Pracetak");
+    await expect(
+      page.getByLabel("Depan (Pertanyaan / Istilah)").nth(1),
+    ).toHaveValue("Slump Test");
+
+    const ankiCsvPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Unduh CSV Anki (.csv)" }).click();
+    const ankiCsvDownload = await ankiCsvPromise;
+    expect(ankiCsvDownload.suggestedFilename()).toMatch(/\.csv$/i);
+
+    await page
+      .getByRole("button", { name: "Buat PDF Kartu Cetak (Duplex)" })
+      .click();
+    const { bytes: flashcardBytes } = await downloadFromRelayBar(page);
+    const flashcardDoc = await PDFDocument.load(flashcardBytes);
+    expect(flashcardDoc.getPageCount()).toBe(2);
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
   });
 });

@@ -132,6 +132,36 @@ const FormBuilderPage = lazyPage(
   () => import("./pages/FormBuilderPage"),
   "FormBuilderPage",
 );
+const JsaPage = lazyPage(() => import("./pages/JsaPage"), "JsaPage");
+const BookletPage = lazyPage(
+  () => import("./pages/BookletPage"),
+  "BookletPage",
+);
+const BleedPage = lazyPage(() => import("./pages/BleedPage"), "BleedPage");
+const PrintCheckPage = lazyPage(
+  () => import("./pages/PrintCheckPage"),
+  "PrintCheckPage",
+);
+const ContactSheetPage = lazyPage(
+  () => import("./pages/ContactSheetPage"),
+  "ContactSheetPage",
+);
+const SkripsiPage = lazyPage(
+  () => import("./pages/SkripsiPage"),
+  "SkripsiPage",
+);
+const HandoutPage = lazyPage(
+  () => import("./pages/HandoutPage"),
+  "HandoutPage",
+);
+const BookSplitPage = lazyPage(
+  () => import("./pages/BookSplitPage"),
+  "BookSplitPage",
+);
+const FlashcardPage = lazyPage(
+  () => import("./pages/FlashcardPage"),
+  "FlashcardPage",
+);
 
 const ROUTE_COMPONENTS: Record<string, LazyExoticComponent<ComponentType>> = {
   "/": HomePage,
@@ -165,6 +195,15 @@ const ROUTE_COMPONENTS: Record<string, LazyExoticComponent<ComponentType>> = {
   "/laporan": DailyReportPage,
   "/batch": BatchPage,
   "/form-builder": FormBuilderPage,
+  "/jsa": JsaPage,
+  "/booklet": BookletPage,
+  "/bleed": BleedPage,
+  "/print-check": PrintCheckPage,
+  "/contact-sheet": ContactSheetPage,
+  "/skripsi": SkripsiPage,
+  "/handout": HandoutPage,
+  "/book-split": BookSplitPage,
+  "/flashcard": FlashcardPage,
 };
 
 function RouteFallback() {
