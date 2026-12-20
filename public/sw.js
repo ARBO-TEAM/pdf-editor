@@ -1,5 +1,12 @@
-const CACHE_NAME = "pdf-studio-v2";
-const APP_SHELL = ["/", "/manifest.json", "/icon.svg"];
+const CACHE_NAME = "pdf-studio-v3";
+const APP_SHELL = [
+  "/",
+  "/manifest.json",
+  "/icon.svg",
+  "/icon-192.png",
+  "/icon-512.png",
+  "/apple-touch-icon.png",
+];
 
 function isHtmlResponse(response) {
   const contentType = response.headers.get("content-type") || "";
@@ -11,6 +18,12 @@ function isAssetPath(pathname) {
     pathname.startsWith("/assets/") || /\.(?:m?js|css|wasm)$/i.test(pathname)
   );
 }
+
+self.addEventListener("message", (event) => {
+  if (event.data && event.data.type === "SKIP_WAITING") {
+    self.skipWaiting();
+  }
+});
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

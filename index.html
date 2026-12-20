@@ -3,19 +3,55 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#f6f5f1" />
+    <meta name="theme-color" content="#f6f5f1" id="meta-theme-color" />
+    <meta name="application-name" content="PDF Studio" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="PDF Studio" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta
       name="description"
-      content="Editor PDF privat berbasis browser penuh. Gabung, pisah, redaksi permanen, kunci, tanda tangan, dan OCR tanpa unggah ke server."
+      content="Ruang kerja 48 alat PDF privat di browser tanpa unggah ke server. Kompres target MB, gambar ke PDF, proyek konstruksi, cetak, dan akademik."
     />
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="id_ID" />
+    <meta property="og:site_name" content="PDF Studio" />
+    <meta
+      property="og:title"
+      content="PDF Studio: 48 Alat PDF Privat &amp; Offline"
+    />
+    <meta
+      property="og:description"
+      content="Olahan PDF 100% lokal di perangkat Anda. Kompres target 500 KB/1 MB/2 MB, gambar ke PDF, takeoff proyek, cetak, dan alat akademik."
+    />
+    <meta property="og:image" content="/og-image.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta
+      name="twitter:title"
+      content="PDF Studio: 48 Alat PDF Privat &amp; Offline"
+    />
+    <meta
+      name="twitter:description"
+      content="Ruang kerja 48 alat PDF privat dan offline langsung di browser."
+    />
+    <meta name="twitter:image" content="/og-image.png" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/icon-192.png" sizes="192x192" type="image/png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.json" />
-    <title>PDF Studio: Editor PDF Privat Offline</title>
+    <title>PDF Studio: 48 Alat PDF Privat &amp; Offline</title>
     <script>
       (function () {
         var saved = localStorage.getItem("pdf-studio-theme");
         var theme = saved === "dark" || saved === "light" ? saved : "light";
         document.documentElement.setAttribute("data-theme", theme);
+        var meta = document.getElementById("meta-theme-color");
+        if (meta) {
+          meta.setAttribute(
+            "content",
+            theme === "dark" ? "#14171a" : "#f6f5f1",
+          );
+        }
       })();
     </script>
   </head>

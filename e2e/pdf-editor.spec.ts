@@ -1139,7 +1139,8 @@ test.describe("PDF Studio E2E", () => {
       .toBe(true);
 
     const cacheKeys = await page.evaluate(() => caches.keys());
-    expect(cacheKeys).toContain("pdf-studio-v2");
+    expect(cacheKeys).toContain("pdf-studio-v3");
+    expect(cacheKeys).not.toContain("pdf-studio-v2");
     expect(cacheKeys).not.toContain("pdf-studio-v1");
 
     const staleFallbackHtml =
@@ -1153,7 +1154,7 @@ test.describe("PDF Studio E2E", () => {
     });
 
     const swGuardResult = await page.evaluate(async () => {
-      const cache = await caches.open("pdf-studio-v2");
+      const cache = await caches.open("pdf-studio-v3");
       await cache.put(
         "/assets/stale-cached-chunk-test.js",
         new Response("<html>poisoned</html>", {

@@ -14,6 +14,7 @@ import {
   Columns2,
   Contrast,
   Crop,
+  Download,
   Eye,
   EyeOff,
   FileCheck,
@@ -70,6 +71,7 @@ import {
 } from "react";
 import { Toaster, toast } from "sonner";
 import { useActiveDocument } from "../context/ActiveDocumentContext";
+import { usePwaStatus } from "../hooks/usePwaStatus";
 import {
   APP_ROUTES,
   type AppRoute,
@@ -207,6 +209,7 @@ export function AppShell({ children }: AppShellProps) {
     clearAllAndExit,
   } = useActiveDocument();
   const { confirm } = useConfirm();
+  const { canInstall, isInstalled, isOnline, promptInstall } = usePwaStatus();
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState<CollapsedGroupsState>(
@@ -276,6 +279,13 @@ export function AppShell({ children }: AppShellProps) {
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
+    const metaTheme =
+      document.getElementById("meta-theme-color") ??
+      document.querySelector('meta[name="theme-color"]');
+    metaTheme?.setAttribute(
+      "content",
+      theme === "dark" ? "#14171a" : "#f6f5f1",
+    );
     try {
       localStorage.setItem(THEME_STORAGE_KEY, theme);
     } catch {
@@ -363,6 +373,13 @@ export function AppShell({ children }: AppShellProps) {
     toast.success("Dokumen aktif dihapus.");
   };
 
+  const handleInstallApp = async () => {
+    const outcome = await promptInstall();
+    if (outcome === "accepted") {
+      toast.success("PDF Studio siap dipasang di perangkat Anda.");
+    }
+  };
+
   const isLightTheme = theme === "light";
 
   return (
@@ -401,9 +418,19 @@ export function AppShell({ children }: AppShellProps) {
               <span className="block text-sm font-semibold tracking-tight text-[var(--c-ink)]">
                 PDF Studio
               </span>
-              <span className="block text-xs text-[var(--c-ink-muted)]">
-                Privat · Offline
-              </span>
+              {isOnline ? (
+                <span className="block text-xs text-[var(--c-ink-muted)]">
+                  Privat · Offline
+                </span>
+              ) : (
+                <span className="flex items-center gap-1.5 text-xs font-medium text-[var(--c-accent-ink)]">
+                  <span
+                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--c-accent-ink)]"
+                    aria-hidden="true"
+                  />
+                  Mode Offline
+                </span>
+              )}
             </div>
           </button>
 
@@ -538,7 +565,24 @@ export function AppShell({ children }: AppShellProps) {
           )}
         </nav>
 
-        <div className="border-t border-[var(--c-border)] p-2.5">
+        <div className="space-y-1.5 border-t border-[var(--c-border)] p-2.5">
+          {canInstall && !isInstalled && (
+            <button
+              type="button"
+              onClick={() => void handleInstallApp()}
+              title="Instal Aplikasi"
+              className={`flex min-h-11 w-full items-center rounded-lg border border-[var(--c-accent)]/30 bg-[var(--c-accent-soft)] py-2 text-sm font-medium text-[var(--c-accent-ink)] transition-colors hover:bg-[var(--c-surface-alt)] lg:min-h-0 lg:py-2 ${
+                isCollapsed
+                  ? "gap-2.5 px-2.5 lg:justify-center lg:px-0"
+                  : "gap-2.5 px-2.5"
+              }`}
+            >
+              <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className={isCollapsed ? "lg:sr-only" : ""}>
+                Instal Aplikasi
+              </span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void handleRequestExit()}

@@ -1,17 +1,80 @@
 {
-  "name": "PDF Studio — Editor PDF Privat",
+  "id": "/",
+  "name": "PDF Studio - 48 Alat PDF Privat Offline",
   "short_name": "PDF Studio",
-  "description": "Editor PDF lokal di browser dengan redaksi permanen, enkripsi qpdf, N-up, tanda tangan, dan OCR offline.",
-  "start_url": "/",
+  "description": "Ruang kerja 48 alat PDF privat di browser tanpa unggah ke server. Kompres target MB, gambar ke PDF, proyek konstruksi, cetak, dan akademik.",
+  "lang": "id",
+  "dir": "ltr",
+  "start_url": "/?source=pwa",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#020617",
-  "theme_color": "#0f172a",
+  "display_override": ["window-controls-overlay", "standalone"],
+  "orientation": "any",
+  "background_color": "#f6f5f1",
+  "theme_color": "#f6f5f1",
+  "categories": ["productivity", "utilities", "education", "business"],
   "icons": [
     {
       "src": "/icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Kompres PDF",
+      "short_name": "Kompres",
+      "description": "Perkecil PDF dengan target 500 KB, 1 MB, 2 MB, atau LPSE",
+      "url": "/compress?source=shortcut",
+      "icons": [
+        { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }
+      ]
+    },
+    {
+      "name": "Gambar ke PDF",
+      "short_name": "Gambar ke PDF",
+      "description": "Gabungkan banyak PNG, JPG, atau WebP ke satu PDF",
+      "url": "/image-to-pdf?source=shortcut",
+      "icons": [
+        { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }
+      ]
+    },
+    {
+      "name": "Gabung PDF",
+      "short_name": "Gabung",
+      "description": "Gabungkan banyak file PDF atau paket lelang",
+      "url": "/merge?source=shortcut",
+      "icons": [
+        { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }
+      ]
+    },
+    {
+      "name": "Format Skripsi",
+      "short_name": "Skripsi",
+      "description": "Atur margin 4-4-3-3 cm serta nomor halaman Romawi dan Arab",
+      "url": "/skripsi?source=shortcut",
+      "icons": [
+        { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }
+      ]
     }
   ]
 }
