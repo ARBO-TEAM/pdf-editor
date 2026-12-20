@@ -1,20 +1,8 @@
 import { zipSync } from "fflate";
-import {
-  AlertCircle,
-  Archive,
-  ArrowDown,
-  ArrowUp,
-  Download,
-  FileImage,
-  ImagePlus,
-  Loader2,
-  Repeat,
-  Trash2,
-} from "lucide-react";
-import { PDFDocument } from "pdf-lib";
-import { type ChangeEvent, useRef, useState } from "react";
+import { AlertCircle, Archive, Download, Loader2, Repeat } from "lucide-react";
+import { useState } from "react";
 import { toast } from "sonner";
-import { OutputRelayBar } from "../components/OutputRelayBar";
+import { ImageToPdfPanel } from "../components/ImageToPdfPanel";
 import { PdfDropzone } from "../components/PdfDropzone";
 import type { ActiveDocument } from "../context/ActiveDocumentContext";
 import { formatOutputFilename } from "../lib/pdf-math";
@@ -33,14 +21,6 @@ interface RenderedPageImage {
   height: number;
   dataUrl: string;
   bytes: Uint8Array;
-}
-
-interface UploadedImageItem {
-  id: string;
-  name: string;
-  type: "image/png" | "image/jpeg";
-  bytes: Uint8Array;
-  previewUrl: string;
 }
 
 function downloadBlob(bytes: Uint8Array, filename: string, mimeType: string) {
@@ -66,12 +46,6 @@ export function ConvertPage() {
   const [renderProgress, setRenderProgress] = useState(0);
   const [renderedImages, setRenderedImages] = useState<RenderedPageImage[]>([]);
   const [pdfToImgError, setPdfToImgError] = useState<string | null>(null);
-
-  const [uploadedImages, setUploadedImages] = useState<UploadedImageItem[]>([]);
-  const [isBuildingPdf, setIsBuildingPdf] = useState(false);
-  const [imgToPdfError, setImgToPdfError] = useState<string | null>(null);
-  const [builtPdfBytes, setBuiltPdfBytes] = useState<Uint8Array | null>(null);
-  const imageInputRef = useRef<HTMLInputElement>(null);
 
   const [extractDoc, setExtractDoc] = useState<{
     name: string;
@@ -162,114 +136,6 @@ export function ConvertPage() {
       toast.error(
         err instanceof Error ? err.message : "Gagal membuat arsip ZIP gambar.",
       );
-    }
-  };
-
-  const handleImageUpload = async (e: ChangeEvent<HTMLInputElement>) => {
-    const fileList = e.target.files;
-    if (!fileList || fileList.length === 0) return;
-
-    setImgToPdfError(null);
-    setBuiltPdfBytes(null);
-    const added: UploadedImageItem[] = [];
-
-    for (const file of Array.from(fileList)) {
-      const lower = file.name.toLowerCase();
-      const isPng = file.type === "image/png" || lower.endsWith(".png");
-      const isJpg =
-        file.type === "image/jpeg" ||
-        lower.endsWith(".jpg") ||
-        lower.endsWith(".jpeg");
-
-      if (!isPng && !isJpg) {
-        const msg = `Format file "${file.name}" tidak didukung. Gunakan PNG atau JPG.`;
-        setImgToPdfError(msg);
-        toast.error(msg);
-        continue;
-      }
-
-      try {
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        const previewUrl = URL.createObjectURL(file);
-        added.push({
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-          name: file.name,
-          type: isPng ? "image/png" : "image/jpeg",
-          bytes,
-          previewUrl,
-        });
-      } catch (err) {
-        const msg =
-          err instanceof Error
-            ? err.message
-            : `Gagal membaca gambar "${file.name}".`;
-        setImgToPdfError(msg);
-        toast.error(msg);
-      }
-    }
-
-    setUploadedImages((prev) => [...prev, ...added]);
-    e.target.value = "";
-  };
-
-  const moveUploadedImage = (index: number, direction: -1 | 1) => {
-    const target = index + direction;
-    if (target < 0 || target >= uploadedImages.length) return;
-    setUploadedImages((prev) => {
-      const next = [...prev];
-      const currentItem = next[index];
-      const targetItem = next[target];
-      if (!currentItem || !targetItem) return prev;
-      next[index] = targetItem;
-      next[target] = currentItem;
-      return next;
-    });
-    setBuiltPdfBytes(null);
-  };
-
-  const removeUploadedImage = (id: string) => {
-    setUploadedImages((prev) => {
-      const found = prev.find((item) => item.id === id);
-      if (found) URL.revokeObjectURL(found.previewUrl);
-      return prev.filter((item) => item.id !== id);
-    });
-    setBuiltPdfBytes(null);
-  };
-
-  const handleBuildPdfFromImages = async () => {
-    if (uploadedImages.length === 0) return;
-
-    setIsBuildingPdf(true);
-    setImgToPdfError(null);
-    setBuiltPdfBytes(null);
-
-    try {
-      const outPdf = await PDFDocument.create();
-      for (const item of uploadedImages) {
-        const embedded =
-          item.type === "image/png"
-            ? await outPdf.embedPng(item.bytes)
-            : await outPdf.embedJpg(item.bytes);
-        const page = outPdf.addPage([embedded.width, embedded.height]);
-        page.drawImage(embedded, {
-          x: 0,
-          y: 0,
-          width: embedded.width,
-          height: embedded.height,
-        });
-      }
-      const saved = await outPdf.save();
-      setBuiltPdfBytes(saved);
-      toast.success(
-        `Berhasil mengonversi ${uploadedImages.length} gambar menjadi PDF.`,
-      );
-    } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : "Gagal membuat PDF dari gambar.";
-      setImgToPdfError(msg);
-      toast.error(msg);
-    } finally {
-      setIsBuildingPdf(false);
     }
   };
 
@@ -524,137 +390,7 @@ export function ConvertPage() {
       )}
 
       {activeTab === "image-to-pdf" && (
-        <div className="space-y-6">
-          <div className="rounded-2xl border-2 border-dashed border-slate-700/80 bg-slate-900/50 p-8 text-center">
-            <input
-              ref={imageInputRef}
-              type="file"
-              accept="image/png,image/jpeg,.png,.jpg,.jpeg"
-              multiple
-              onChange={handleImageUpload}
-              className="sr-only"
-            />
-            <div className="mx-auto flex max-w-md flex-col items-center gap-3">
-              <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-800 text-indigo-400 ring-1 ring-slate-700">
-                <ImagePlus className="h-6 w-6" />
-              </span>
-              <div>
-                <p className="text-sm font-medium text-slate-200">
-                  Pilih gambar PNG atau JPG untuk digabung ke PDF
-                </p>
-                <p className="mt-1 text-xs text-slate-400">
-                  Anda dapat mengurutkan ulang gambar sebelum membuat dokumen
-                  PDF.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => imageInputRef.current?.click()}
-                className="rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-100 hover:border-indigo-500/50 hover:bg-slate-700"
-              >
-                Pilih Gambar (PNG / JPG)
-              </button>
-            </div>
-          </div>
-
-          {imgToPdfError && (
-            <div
-              role="alert"
-              className="flex items-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-300"
-            >
-              <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
-              <span>{imgToPdfError}</span>
-            </div>
-          )}
-
-          {uploadedImages.length > 0 && (
-            <div className="space-y-4">
-              <ul className="space-y-2">
-                {uploadedImages.map((item, idx) => (
-                  <li
-                    key={item.id}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/80 p-3"
-                  >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <img
-                        src={item.previewUrl}
-                        alt={item.name}
-                        className="h-12 w-12 shrink-0 rounded-lg bg-slate-950 object-cover"
-                      />
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-medium text-slate-100">
-                          {item.name}
-                        </p>
-                        <p className="text-xs text-slate-400">
-                          Halaman #{idx + 1}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        disabled={idx === 0}
-                        onClick={() => moveUploadedImage(idx, -1)}
-                        aria-label={`Naikkan ${item.name}`}
-                        className="rounded-lg border border-slate-700 bg-slate-800 p-1.5 text-slate-300 hover:bg-slate-700 disabled:opacity-40"
-                      >
-                        <ArrowUp className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={idx === uploadedImages.length - 1}
-                        onClick={() => moveUploadedImage(idx, 1)}
-                        aria-label={`Turunkan ${item.name}`}
-                        className="rounded-lg border border-slate-700 bg-slate-800 p-1.5 text-slate-300 hover:bg-slate-700 disabled:opacity-40"
-                      >
-                        <ArrowDown className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => removeUploadedImage(item.id)}
-                        aria-label={`Hapus ${item.name}`}
-                        className="rounded-lg border border-slate-700 bg-slate-800 p-1.5 text-slate-300 hover:border-rose-500/40 hover:text-rose-400"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-
-              <button
-                type="button"
-                disabled={isBuildingPdf}
-                onClick={handleBuildPdfFromImages}
-                className="inline-flex items-center gap-2 rounded-xl bg-indigo-500 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-600 disabled:opacity-50"
-              >
-                {isBuildingPdf ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>Membuat PDF...</span>
-                  </>
-                ) : (
-                  <>
-                    <FileImage className="h-4 w-4" />
-                    <span>
-                      Konversi ke PDF ({uploadedImages.length} gambar)
-                    </span>
-                  </>
-                )}
-              </button>
-            </div>
-          )}
-
-          {builtPdfBytes && (
-            <OutputRelayBar
-              outputBytes={builtPdfBytes}
-              sourceName={uploadedImages[0]?.name ?? "images.pdf"}
-              defaultSuffix="converted"
-              pageCount={uploadedImages.length}
-              currentTool="/convert"
-            />
-          )}
-        </div>
+        <ImageToPdfPanel currentTool="/convert" />
       )}
 
       {activeTab === "extract-images" && (

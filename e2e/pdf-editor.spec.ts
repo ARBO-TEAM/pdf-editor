@@ -67,6 +67,7 @@ const EXPECTED_TOOL_LABELS = [
   "Audit Lelang",
   "Proses Massal",
   "Ratakan PDF",
+  "Gambar ke PDF",
   "Konversi",
   "OCR",
 ] as const;
@@ -2321,6 +2322,72 @@ test.describe("PDF Studio E2E", () => {
     expect(mdValue).toMatch(/Abstract|Abstrak/i);
     expect(mdValue).toMatch(/Methodology|Metodologi/i);
     expect(mdValue).toMatch(/Results|Hasil/i);
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("19. Dedicated Gambar ke PDF, Convert tab reuse, and maximal Compress PDF modes", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => {
+      pageErrors.push(err.message);
+    });
+
+    await page.goto("/image-to-pdf");
+    await expect(
+      page.getByRole("heading", { name: "Gambar ke PDF" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Muat Contoh 4 Gambar" }).click();
+    await expect(
+      page.getByRole("button", { name: "Konversi ke PDF (4 gambar)" }),
+    ).toBeVisible();
+    await page
+      .getByRole("button", { name: "Putar contoh-01-sampul.png" })
+      .click();
+    await page
+      .getByRole("button", { name: "Konversi ke PDF (4 gambar)" })
+      .click();
+    const { bytes: imgPdfBytes } = await downloadFromRelayBar(page);
+    const imgDoc = await PDFDocument.load(imgPdfBytes);
+    expect(imgDoc.getPageCount()).toBe(4);
+    const p1 = imgDoc.getPage(0).getSize();
+    const p2 = imgDoc.getPage(1).getSize();
+    expect(p1.width).toBeGreaterThan(p1.height);
+    expect(p2.width).toBeGreaterThan(p2.height);
+
+    await page.goto("/convert");
+    await page.getByRole("button", { name: "Gambar ke PDF" }).click();
+    await expect(
+      page.getByRole("button", { name: "Muat Contoh 4 Gambar" }),
+    ).toBeVisible();
+
+    const samplePdf = await createTextPdf(["Uji Kompres Target 1 MB"]);
+    await page.goto("/compress");
+    await uploadPdf(
+      page.locator('input[type="file"]'),
+      samplePdf,
+      "kompres-target.pdf",
+    );
+    await page.getByRole("button", { name: /Target Ukuran/ }).click();
+    await page.getByRole("button", { name: /^1 MB\b/ }).click();
+    await page.getByRole("button", { name: "Kompres PDF" }).click();
+    const { bytes: targetBytes } = await downloadFromRelayBar(page);
+    const targetDoc = await PDFDocument.load(targetBytes);
+    expect(targetDoc.getPageCount()).toBe(1);
+    await expect(page.getByText(/Lolos Target Ukuran <= 1 MB/)).toBeVisible();
+
+    await page.getByRole("button", { name: /Kuat \(Scan & Gambar\)/ }).click();
+    await expect(page.getByLabel(/Ubah ke Grayscale/)).toBeVisible();
+    await page.getByRole("button", { name: "Kompres PDF" }).click();
+    const { bytes: rasterBytes } = await downloadFromRelayBar(page);
+    const rasterDoc = await PDFDocument.load(rasterBytes);
+    expect(rasterDoc.getPageCount()).toBe(1);
 
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);

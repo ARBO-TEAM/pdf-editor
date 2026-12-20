@@ -110,6 +110,10 @@ const FlattenPage = lazyPage(
   () => import("./pages/FlattenPage"),
   "FlattenPage",
 );
+const ImageToPdfPage = lazyPage(
+  () => import("./pages/ImageToPdfPage"),
+  "ImageToPdfPage",
+);
 const ConvertPage = lazyPage(
   () => import("./pages/ConvertPage"),
   "ConvertPage",
@@ -213,6 +217,7 @@ const ROUTE_COMPONENTS: Record<string, LazyExoticComponent<ComponentType>> = {
   "/metadata": MetadataPage,
   "/compress": CompressPage,
   "/flatten": FlattenPage,
+  "/image-to-pdf": ImageToPdfPage,
   "/convert": ConvertPage,
   "/ocr": OcrPage,
   "/audit": AuditPage,
