@@ -342,7 +342,7 @@ describe("buildJournalTableCsv", () => {
 });
 
 describe("academic route registration", () => {
-  test("registers all 7 new academic routes after /flashcard inside AKADEMIK group", () => {
+  test("registers all academic routes including cover and audit inside AKADEMIK group", () => {
     const academicPaths = APP_ROUTES.filter(
       (route) => route.group === "AKADEMIK",
     ).map((route) => route.path);
@@ -359,6 +359,8 @@ describe("academic route registration", () => {
       "/cheat-sheet",
       "/lembar-ujian",
       "/ekstrak-jurnal",
+      "/cover-skripsi",
+      "/audit-skripsi",
     ]);
   });
 });

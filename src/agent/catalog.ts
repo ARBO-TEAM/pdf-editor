@@ -367,6 +367,149 @@ export const AGENT_COMMAND_CATALOG: readonly AgentCommandMeta[] = [
       'bun run cli audit_lpse --params \'{"inputs":["a.pdf","b.pdf"],"limitMb":10}\'',
     exampleJson: '{"inputs":["a.pdf","b.pdf"],"limitMb":10}',
   },
+  {
+    name: "rab_pdf",
+    label: "Rekap RAB PDF",
+    group: "PROYEK",
+    mode: "bun",
+    routePath: "/rab",
+    description:
+      "Generate a formatted RAB PDF and optional CSV from bill-of-quantities items and tax/overhead settings.",
+    exampleCli:
+      'bun run cli rab_pdf --params \'{"items":[{"uraian":"Beton K-300","volume":10,"satuan":"m3","harga":1200000}],"output":"rab.pdf"}\'',
+    exampleJson:
+      '{"items":[{"uraian":"Beton K-300","volume":10,"satuan":"m3","harga":1200000}],"output":"rab.pdf"}',
+  },
+  {
+    name: "scurve_pdf",
+    label: "Kurva-S PDF",
+    group: "PROYEK",
+    mode: "bun",
+    routePath: "/kurva-s",
+    description:
+      "Compute planned and actual S-Curve progress rows and export a landscape Kurva-S PDF and optional CSV.",
+    exampleCli:
+      'bun run cli scurve_pdf --params \'{"durationWeeks":4,"items":[{"name":"Pondasi","weight":50,"startWeek":1,"endWeek":2},{"name":"Struktur","weight":50,"startWeek":3,"endWeek":4}],"output":"kurva-s.pdf"}\'',
+    exampleJson:
+      '{"durationWeeks":4,"items":[{"name":"Pondasi","weight":50,"startWeek":1,"endWeek":2},{"name":"Struktur","weight":50,"startWeek":3,"endWeek":4}],"output":"kurva-s.pdf"}',
+  },
+  {
+    name: "bast_pdf",
+    label: "Berita Acara BAST",
+    group: "PROYEK",
+    mode: "bun",
+    routePath: "/bast",
+    description:
+      "Generate Berita Acara Pemeriksaan, PHO, FHO, or Opname PDF with formal Indonesian phrasing and signature blocks.",
+    exampleCli:
+      'bun run cli bast_pdf --params \'{"type":"pho","nomor":"001/BAST/2026","namaProyek":"Jalan Tol","output":"bast.pdf"}\'',
+    exampleJson:
+      '{"type":"pho","nomor":"001/BAST/2026","namaProyek":"Jalan Tol","output":"bast.pdf"}',
+  },
+  {
+    name: "jsa_pdf",
+    label: "JSA & Izin Kerja K3",
+    group: "PROYEK",
+    mode: "bun",
+    routePath: "/jsa",
+    description:
+      "Generate a JSA and high-risk work permit K3 PDF using built-in presets or custom hazard steps.",
+    exampleCli:
+      'bun run cli jsa_pdf --params \'{"presetId":"crane","header":{"namaProyek":"Erection Precast"},"output":"jsa.pdf"}\'',
+    exampleJson:
+      '{"presetId":"crane","header":{"namaProyek":"Erection Precast"},"output":"jsa.pdf"}',
+  },
+  {
+    name: "daily_report",
+    label: "Laporan Foto Lapangan",
+    group: "PROYEK",
+    mode: "bun",
+    routePath: "/laporan",
+    description:
+      "Generate a daily or weekly field photo report PDF with weather, manpower, and optional PNG/JPEG photos.",
+    exampleCli:
+      'bun run cli daily_report --params \'{"jenis":"Harian","namaProyek":"Gedung A","output":"laporan.pdf"}\'',
+    exampleJson:
+      '{"jenis":"Harian","namaProyek":"Gedung A","perPage":4,"output":"laporan.pdf"}',
+  },
+  {
+    name: "revision_register",
+    label: "Register Revisi Gambar",
+    group: "PROYEK",
+    mode: "bun",
+    routePath: "/revisi",
+    description:
+      "Group drawing revision rows by code, mark latest vs superseded revisions, and export PDF and optional CSV.",
+    exampleCli:
+      'bun run cli revision_register --params \'{"rows":[{"file":"a.pdf","page":1,"drawingNo":"STR-01","revision":"R0","pieceMark":"B1","title":"Balok"}],"output":"revisi.pdf"}\'',
+    exampleJson:
+      '{"rows":[{"file":"a.pdf","page":1,"drawingNo":"STR-01","revision":"R0","pieceMark":"B1","title":"Balok"}],"output":"revisi.pdf"}',
+  },
+  {
+    name: "handout",
+    label: "Slide ke Handout",
+    group: "AKADEMIK",
+    mode: "bun",
+    routePath: "/handout",
+    description:
+      "Convert lecture slide PDFs into A4 note-taking handouts with side-notes or Cornell layout.",
+    exampleCli:
+      'bun run cli handout --params \'{"input":"slides.pdf","slidesPerPage":3,"layoutStyle":"side-notes","output":"handout.pdf"}\'',
+    exampleJson:
+      '{"input":"slides.pdf","slidesPerPage":3,"layoutStyle":"side-notes","output":"handout.pdf"}',
+  },
+  {
+    name: "book_split",
+    label: "Pisah Buku Scan",
+    group: "AKADEMIK",
+    mode: "bun",
+    routePath: "/book-split",
+    description:
+      "Split 2-up landscape scanned book spreads into single pages with configurable reading order and ratio.",
+    exampleCli:
+      'bun run cli book_split --params \'{"input":"scan.pdf","readingOrder":"ltr","output":"single.pdf"}\'',
+    exampleJson:
+      '{"input":"scan.pdf","readingOrder":"ltr","splitRatioPercent":50,"output":"single.pdf"}',
+  },
+  {
+    name: "flashcard",
+    label: "Flashcard Belajar",
+    group: "AKADEMIK",
+    mode: "bun",
+    routePath: "/flashcard",
+    description:
+      "Extract flashcards from PDF text or explicit cards and export duplex printable A4 PDF and/or Anki CSV.",
+    exampleCli:
+      'bun run cli flashcard --params \'{"cards":[{"front":"Beton","back":"Campuran semen dan agregat"}],"output":"cards.pdf","outputCsv":"cards.csv"}\'',
+    exampleJson:
+      '{"cards":[{"front":"Beton","back":"Campuran semen dan agregat"}],"output":"cards.pdf","outputCsv":"cards.csv"}',
+  },
+  {
+    name: "tender_pack",
+    label: "Paket Tender / PHO",
+    group: "PROYEK",
+    mode: "bun",
+    routePath: "/merge",
+    description:
+      "Assemble categorized PDF slots into an LPSE or PHO/FHO pack with TOC, dividers, outlines, and Bates numbering.",
+    exampleCli:
+      'bun run cli tender_pack --params \'{"packType":"lpse","slots":[{"code":"01-ADM","label":"Administrasi","inputs":["adm.pdf"]}],"output":"tender.pdf"}\'',
+    exampleJson:
+      '{"packType":"lpse","slots":[{"code":"01-ADM","label":"Administrasi","inputs":["adm.pdf"]}],"output":"tender.pdf"}',
+  },
+  {
+    name: "pipeline",
+    label: "Pipeline Otomasi",
+    group: "UMUM",
+    mode: "bun",
+    routePath: "/ai-docs",
+    description:
+      "Chain multiple agent commands sequentially, forwarding output PDFs via temporary files and cleaning up afterward.",
+    exampleCli:
+      'bun run cli pipeline --params \'{"steps":[{"command":"sample_pdf","params":{"id":"skripsi-draft"}},{"command":"watermark","params":{"text":"DRAFT"}}],"finalOutput":"out.pdf"}\'',
+    exampleJson:
+      '{"steps":[{"command":"sample_pdf","params":{"id":"skripsi-draft"}},{"command":"watermark","params":{"text":"DRAFT"}}],"finalOutput":"out.pdf"}',
+  },
 ];
 
 export function getAgentCommandsForRoute(

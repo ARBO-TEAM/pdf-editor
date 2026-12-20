@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "PDF Studio - 48 Alat PDF Privat Offline",
+  "name": "PDF Studio - 54 Alat PDF Privat Offline",
   "short_name": "PDF Studio",
-  "description": "Ruang kerja 48 alat PDF privat di browser tanpa unggah ke server. Kompres target MB, gambar ke PDF, proyek konstruksi, cetak, dan akademik.",
+  "description": "Ruang kerja 54 alat PDF privat di browser tanpa unggah ke server. Kompres target MB, gambar ke PDF, proyek konstruksi, cetak, dan akademik.",
   "lang": "id",
   "dir": "ltr",
   "start_url": "/?source=pwa",

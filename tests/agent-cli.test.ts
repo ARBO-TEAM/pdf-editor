@@ -103,12 +103,12 @@ afterAll(async () => {
 });
 
 describe("AGENT_COMMAND_CATALOG", () => {
-  test("contains 28 unique commands with valid routes and modes", () => {
+  test("contains 39 unique commands with valid routes and modes", () => {
     const validRoutes = new Set(APP_ROUTES.map((route) => route.path));
     const names = AGENT_COMMAND_CATALOG.map((cmd) => cmd.name);
     const uniqueNames = new Set(names);
 
-    expect(AGENT_COMMAND_CATALOG.length).toBe(28);
+    expect(AGENT_COMMAND_CATALOG.length).toBe(39);
     expect(uniqueNames.size).toBe(AGENT_COMMAND_CATALOG.length);
 
     for (const cmd of AGENT_COMMAND_CATALOG) {
@@ -372,6 +372,278 @@ describe("Agent command registry execution", () => {
     expect(auditRes.totalFiles).toBe(2);
     expect(existsSync(auditCsv)).toBe(true);
   });
+
+  test("rab_pdf, scurve_pdf, bast_pdf, jsa_pdf, daily_report, and revision_register", async () => {
+    const assertPdfFile = async (filePath: string) => {
+      expect(existsSync(filePath)).toBe(true);
+      const bytes = await readFile(filePath);
+      expect(bytes.byteLength).toBeGreaterThan(200);
+      expect(new TextDecoder().decode(bytes.subarray(0, 5))).toBe("%PDF-");
+    };
+
+    const rabPdfPath = path.join(tempDir, "rab.pdf");
+    const rabCsvPath = path.join(tempDir, "rab.csv");
+    const rabRes = await executeAgentCommand("rab_pdf", {
+      items: [
+        { uraian: "Beton K-300", volume: 12.5, satuan: "m3", harga: 1200000 },
+        { uraian: "Besi Ulir", volume: 800, satuan: "kg", harga: 15000 },
+      ],
+      settings: { projectName: "Gedung Uji", ppnPercent: 11 },
+      output: rabPdfPath,
+      outputCsv: rabCsvPath,
+    });
+    expect(rabRes.itemCount).toBe(2);
+    expect((rabRes.totals as { total: number }).total).toBeGreaterThan(0);
+    await assertPdfFile(rabPdfPath);
+    expect(await readFile(rabCsvPath, "utf8")).toContain("Beton K-300");
+
+    const scurvePdfPath = path.join(tempDir, "scurve.pdf");
+    const scurveCsvPath = path.join(tempDir, "scurve.csv");
+    const scurveRes = await executeAgentCommand("scurve_pdf", {
+      projectName: "Jembatan Precast",
+      packageName: "Paket 1",
+      durationWeeks: 4,
+      items: [
+        { name: "Pondasi", weight: 40, startWeek: 1, endWeek: 2 },
+        { name: "Struktur Atas", weight: 60, startWeek: 3, endWeek: 4 },
+      ],
+      actual: [20, 42],
+      output: scurvePdfPath,
+      outputCsv: scurveCsvPath,
+    });
+    expect(scurveRes.rowCount).toBe(4);
+    expect(scurveRes.totalWeight).toBe(100);
+    await assertPdfFile(scurvePdfPath);
+    expect(await readFile(scurveCsvPath, "utf8")).toContain(
+      "Rencana Kumulatif %",
+    );
+
+    const bastPdfPath = path.join(tempDir, "bast.pdf");
+    const bastRes = await executeAgentCommand("bast_pdf", {
+      type: "pho",
+      nomor: "001/BAST/2026",
+      namaProyek: "Pembangunan Box Culvert",
+      lokasi: "Bandung",
+      nilaiKontrak: 500000000,
+      pihak1Nama: "Budi Santoso",
+      pihak1Instansi: "Dinas PU",
+      pihak2Nama: "Andi Wijaya",
+      pihak2Perusahaan: "PT Konstruksi Jaya",
+      output: bastPdfPath,
+    });
+    expect(bastRes.type).toBe("pho");
+    await assertPdfFile(bastPdfPath);
+
+    const jsaPdfPath = path.join(tempDir, "jsa.pdf");
+    const jsaRes = await executeAgentCommand("jsa_pdf", {
+      presetId: "crane",
+      header: {
+        nomorIzin: "PTW-K3-099",
+        namaProyek: "Erection Girder",
+        lokasiZona: "Span 2",
+        kontraktor: "PT Konstruksi Jaya",
+      },
+      output: jsaPdfPath,
+    });
+    expect(jsaRes.presetId).toBe("crane");
+    expect(Number(jsaRes.stepCount)).toBeGreaterThan(0);
+    await assertPdfFile(jsaPdfPath);
+
+    const reportPdfPath = path.join(tempDir, "laporan.pdf");
+    const reportRes = await executeAgentCommand("daily_report", {
+      jenis: "Harian",
+      namaProyek: "Gedung Uji",
+      paket: "Struktur",
+      lokasi: "Jakarta",
+      kontraktor: "PT Maju",
+      konsultan: "PT Pengawas",
+      jumlahPekerja: 24,
+      ringkasan: "Pengecoran pelat lantai 2 selesai.",
+      perPage: 2,
+      photos: [
+        {
+          path: samplePngPath,
+          caption: "Dokumentasi lapangan",
+          area: "Zona A",
+        },
+      ],
+      output: reportPdfPath,
+    });
+    expect(reportRes.photoCount).toBe(1);
+    expect(Number(reportRes.pageCount)).toBeGreaterThanOrEqual(2);
+    await assertPdfFile(reportPdfPath);
+
+    const revPdfPath = path.join(tempDir, "revisi.pdf");
+    const revCsvPath = path.join(tempDir, "revisi.csv");
+    const revRes = await executeAgentCommand("revision_register", {
+      rows: [
+        {
+          file: "str-01-r0.pdf",
+          page: 1,
+          drawingNo: "STR-01",
+          revision: "R0",
+          pieceMark: "B1",
+          title: "Balok Induk",
+        },
+        {
+          file: "str-01-r1.pdf",
+          page: 1,
+          drawingNo: "STR-01",
+          revision: "R1",
+          pieceMark: "B1",
+          title: "Balok Induk",
+        },
+      ],
+      projectLine: "Proyek Uji",
+      output: revPdfPath,
+      outputCsv: revCsvPath,
+    });
+    expect(revRes.rowCount).toBe(2);
+    expect(revRes.groupCount).toBe(1);
+    await assertPdfFile(revPdfPath);
+    expect(await readFile(revCsvPath, "utf8")).toContain("STR-01");
+  });
+
+  test("handout, book_split, flashcard, and tender_pack", async () => {
+    const assertPdfFile = async (filePath: string) => {
+      expect(existsSync(filePath)).toBe(true);
+      const bytes = await readFile(filePath);
+      expect(bytes.byteLength).toBeGreaterThan(200);
+      expect(new TextDecoder().decode(bytes.subarray(0, 5))).toBe("%PDF-");
+    };
+
+    const handoutPath = path.join(tempDir, "handout.pdf");
+    const handoutRes = await executeAgentCommand("handout", {
+      input: skripsiPath,
+      slidesPerPage: 3,
+      layoutStyle: "cornell",
+      headerTitle: "Kuliah Struktur",
+      output: handoutPath,
+    });
+    expect(handoutRes.slideCount).toBe(6);
+    expect(handoutRes.outputPages).toBe(2);
+    await assertPdfFile(handoutPath);
+
+    const landscapePath = path.join(tempDir, "spread.pdf");
+    await executeAgentCommand("resize", {
+      input: skripsiPath,
+      paperSize: "A4",
+      orientation: "landscape",
+      mode: "fit",
+      output: landscapePath,
+    });
+    const bookSplitPath = path.join(tempDir, "book-split.pdf");
+    const bookSplitRes = await executeAgentCommand("book_split", {
+      input: landscapePath,
+      readingOrder: "ltr",
+      output: bookSplitPath,
+    });
+    expect(bookSplitRes.splitCount).toBe(6);
+    expect(bookSplitRes.outputPages).toBe(12);
+    await assertPdfFile(bookSplitPath);
+
+    const cardsPdfPath = path.join(tempDir, "flashcards.pdf");
+    const cardsCsvPath = path.join(tempDir, "flashcards.csv");
+    const cardsRes = await executeAgentCommand("flashcard", {
+      cards: [
+        { front: "Slump Test", back: "Uji kekentalan beton segar", tag: "QC" },
+        {
+          front: "K-300",
+          back: "Mutu beton kuat tekan karakteristik 300 kg/cm2",
+          tag: "Beton",
+        },
+      ],
+      title: "Ujian Beton",
+      output: cardsPdfPath,
+      outputCsv: cardsCsvPath,
+    });
+    expect(cardsRes.cardCount).toBe(2);
+    expect(cardsRes.pageCount).toBe(2);
+    await assertPdfFile(cardsPdfPath);
+    expect(await readFile(cardsCsvPath, "utf8")).toContain("Slump Test");
+
+    const extractedCardsCsv = path.join(tempDir, "flashcards-extracted.csv");
+    const extractedCardsRes = await executeAgentCommand("flashcard", {
+      input: journalPath,
+      defaultTag: "Jurnal",
+      outputCsv: extractedCardsCsv,
+    });
+    expect(Number(extractedCardsRes.cardCount)).toBeGreaterThan(0);
+    expect(existsSync(extractedCardsCsv)).toBe(true);
+
+    const tenderPath = path.join(tempDir, "tender-pack.pdf");
+    const tenderRes = await executeAgentCommand("tender_pack", {
+      packType: "lpse",
+      slots: [
+        {
+          code: "01-ADM",
+          label: "Administrasi",
+          inputs: [skripsiPath],
+        },
+        {
+          code: "02-TEK",
+          label: "Teknis",
+          inputs: [journalPath],
+        },
+      ],
+      output: tenderPath,
+    });
+    expect(tenderRes.slotCount).toBe(2);
+    expect(Number(tenderRes.totalPages)).toBeGreaterThan(6);
+    await assertPdfFile(tenderPath);
+  });
+
+  test("pipeline chains sample_pdf -> watermark -> compress_lossless -> pdf_info and rejects recursion", async () => {
+    const finalPdfPath = path.join(tempDir, "pipeline-final.pdf");
+    const pipeRes = await executeAgentCommand("pipeline", {
+      steps: [
+        { command: "sample_pdf", params: { id: "skripsi-draft" } },
+        { command: "watermark", params: { text: "PIPELINE" } },
+        { command: "compress_lossless" },
+        { command: "pdf_info" },
+      ],
+      finalOutput: finalPdfPath,
+    });
+
+    expect(pipeRes.stepCount).toBe(4);
+    expect(pipeRes.finalOutputPath).toBe(path.resolve(finalPdfPath));
+    expect(existsSync(finalPdfPath)).toBe(true);
+
+    const steps = pipeRes.steps as Array<{
+      index: number;
+      command: string;
+      outputPath: string | null;
+      result: Record<string, unknown>;
+    }>;
+    expect(steps[0]?.outputPath).toBeTruthy();
+    expect(existsSync(steps[0]?.outputPath ?? "")).toBe(false);
+    expect(steps[3]?.command).toBe("pdf_info");
+    expect(steps[3]?.result.pageCount).toBe(6);
+
+    const finalInfo = await executeAgentCommand("pdf_info", {
+      input: finalPdfPath,
+    });
+    expect(finalInfo.pageCount).toBe(6);
+
+    await expect(
+      executeAgentCommand("pipeline", {
+        steps: [
+          {
+            command: "pipeline",
+            params: {
+              steps: [{ command: "sample_pdf", params: { id: "form-sample" } }],
+            },
+          },
+        ],
+      }),
+    ).rejects.toThrow(/recursive/i);
+
+    await expect(
+      executeAgentCommand("pipeline", {
+        steps: [{ command: "nonexistent_cmd" }],
+      }),
+    ).rejects.toThrow(/unknown command/i);
+  });
 });
 
 describe("CLI entrypoint", () => {
@@ -383,7 +655,7 @@ describe("CLI entrypoint", () => {
       commands: Array<{ name: string }>;
     };
     expect(parsed.ok).toBe(true);
-    expect(parsed.commands.length).toBe(28);
+    expect(parsed.commands.length).toBe(39);
   });
 
   test("executes pdf_info via shorthand flag and returns error JSON on unknown command", async () => {
@@ -469,7 +741,7 @@ describe("MCP stdio server", () => {
     const toolsResp = responses[2]?.result as {
       tools: Array<{ name: string; inputSchema: { type: string } }>;
     };
-    expect(toolsResp.tools.length).toBe(28);
+    expect(toolsResp.tools.length).toBe(39);
     expect(
       toolsResp.tools.every((tool) => tool.inputSchema.type === "object"),
     ).toBe(true);

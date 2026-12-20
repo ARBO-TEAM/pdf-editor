@@ -83,6 +83,30 @@ export const APP_ROUTES: AppRoute[] = [
     ],
   },
   {
+    path: "/invoice",
+    label: "Invoice & Kwitansi",
+    group: "UMUM",
+    description:
+      "Buat invoice dan kwitansi PDF dengan PPN, terbilang otomatis, QR code, dan rekap CSV",
+    keywords: [
+      "invoice",
+      "kwitansi",
+      "tagihan",
+      "faktur",
+      "ppn",
+      "terbilang",
+      "pembayaran",
+    ],
+  },
+  {
+    path: "/cv-ats",
+    label: "Pembuat CV ATS",
+    group: "UMUM",
+    description:
+      "Susun CV satu kolom berbasis teks vektor murni yang ramah sistem seleksi ATS",
+    keywords: ["cv", "resume", "ats", "lamaran", "kerja", "karir", "mahasiswa"],
+  },
+  {
     path: "/takeoff",
     label: "Ukur & Takeoff",
     group: "PROYEK",
@@ -400,6 +424,38 @@ export const APP_ROUTES: AppRoute[] = [
       "tabel",
       "csv",
       "excel",
+    ],
+  },
+  {
+    path: "/cover-skripsi",
+    label: "Cover & Pengesahan",
+    group: "AKADEMIK",
+    description:
+      "Buat sampul, lembar pengesahan, dan pernyataan keaslian bermeterai margin 4-4-3-3 cm",
+    keywords: [
+      "cover",
+      "sampul",
+      "pengesahan",
+      "pernyataan",
+      "meterai",
+      "skripsi",
+      "tesis",
+    ],
+  },
+  {
+    path: "/audit-skripsi",
+    label: "Audit Skripsi",
+    group: "AKADEMIK",
+    description:
+      "Periksa ukuran A4, halaman kosong, teks aktif Turnitin, kata, ukuran, dan metadata skripsi",
+    keywords: [
+      "audit",
+      "skripsi",
+      "turnitin",
+      "repository",
+      "cek",
+      "kampus",
+      "a4",
     ],
   },
   {

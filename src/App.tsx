@@ -199,6 +199,19 @@ const JournalExtractPage = lazyPage(
   () => import("./pages/JournalExtractPage"),
   "JournalExtractPage",
 );
+const InvoicePage = lazyPage(
+  () => import("./pages/InvoicePage"),
+  "InvoicePage",
+);
+const AtsCvPage = lazyPage(() => import("./pages/AtsCvPage"), "AtsCvPage");
+const ThesisCoverPage = lazyPage(
+  () => import("./pages/ThesisCoverPage"),
+  "ThesisCoverPage",
+);
+const ThesisAuditPage = lazyPage(
+  () => import("./pages/ThesisAuditPage"),
+  "ThesisAuditPage",
+);
 
 const ROUTE_COMPONENTS: Record<string, LazyExoticComponent<ComponentType>> = {
   "/": HomePage,
@@ -206,6 +219,8 @@ const ROUTE_COMPONENTS: Record<string, LazyExoticComponent<ComponentType>> = {
   "/compare": ComparePage,
   "/fitur": FeaturesPage,
   "/ai-docs": AiDocsPage,
+  "/invoice": InvoicePage,
+  "/cv-ats": AtsCvPage,
   "/takeoff": TakeoffPage,
   "/merge": MergePage,
   "/split": SplitPage,
@@ -251,6 +266,8 @@ const ROUTE_COMPONENTS: Record<string, LazyExoticComponent<ComponentType>> = {
   "/cheat-sheet": CheatSheetPage,
   "/lembar-ujian": ExamSheetPage,
   "/ekstrak-jurnal": JournalExtractPage,
+  "/cover-skripsi": ThesisCoverPage,
+  "/audit-skripsi": ThesisAuditPage,
 };
 
 function RouteFallback() {

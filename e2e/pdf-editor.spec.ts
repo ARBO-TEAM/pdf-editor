@@ -27,6 +27,8 @@ const EXPECTED_TOOL_LABELS = [
   "Bandingkan",
   "Daftar Fitur",
   "Panduan AI Agent",
+  "Invoice & Kwitansi",
+  "Pembuat CV ATS",
   "Ukur & Takeoff",
   "Rekap RAB",
   "Kurva-S",
@@ -49,6 +51,8 @@ const EXPECTED_TOOL_LABELS = [
   "Ringkasan Ujian",
   "Pembuat Ujian",
   "Ekstrak Jurnal",
+  "Cover & Pengesahan",
+  "Audit Skripsi",
   "Gabung",
   "Pisah",
   "Kelola",
@@ -2450,12 +2454,103 @@ test.describe("PDF Studio E2E", () => {
     await expect(
       page.getByRole("heading", { name: "Daftar Fitur & Daftar Isi" }),
     ).toBeVisible();
-    await expect(page.getByText(/50 alat/).first()).toBeVisible();
+    await expect(page.getByText(/54 alat/).first()).toBeVisible();
 
     await page.getByRole("button", { name: "Panduan penggunaan" }).click();
     await expect(welcomeDialog).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(welcomeDialog).toBeHidden();
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("21. New tools: Invoice & Kwitansi, Pembuat CV ATS, Cover Skripsi, and Audit Skripsi", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => {
+      pageErrors.push(err.message);
+    });
+
+    await page.goto("/invoice");
+    await expect(
+      page.getByRole("heading", { name: "Pembuat Invoice & Kwitansi PDF" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Muat Contoh Invoice" }).click();
+    await page.getByRole("button", { name: "Buat Invoice PDF" }).click();
+    const { bytes: invoiceBytes } = await downloadFromRelayBar(page);
+    const invoiceDoc = await PDFDocument.load(invoiceBytes);
+    expect(invoiceDoc.getPageCount()).toBeGreaterThanOrEqual(1);
+    const invoiceText = (await extractPdfPagesText(invoiceBytes)).join(" ");
+    expect(invoiceText).toContain("INV/BPN/2026/12/042");
+    expect(invoiceText).toContain("PT Beton Pracetak Nusantara");
+
+    await page.getByRole("tab", { name: "Kwitansi Pembayaran" }).click();
+    await page.getByRole("button", { name: "Muat Contoh Kwitansi" }).click();
+    await page.getByRole("button", { name: "Buat Kwitansi PDF" }).click();
+    const { bytes: kwitansiBytes } = await downloadFromRelayBar(page);
+    const kwitansiDoc = await PDFDocument.load(kwitansiBytes);
+    expect(kwitansiDoc.getPageCount()).toBeGreaterThanOrEqual(1);
+    const kwitansiText = (await extractPdfPagesText(kwitansiBytes)).join(" ");
+    expect(kwitansiText).toContain("KWT/BPN/2026/12/019");
+
+    await page.goto("/cv-ats");
+    await expect(
+      page.getByRole("heading", { name: "Pembuat CV ATS-Friendly" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Muat Contoh CV" }).click();
+    await page.getByRole("button", { name: "Buat CV PDF" }).click();
+    const { bytes: cvBytes } = await downloadFromRelayBar(page);
+    const cvDoc = await PDFDocument.load(cvBytes);
+    expect(cvDoc.getPageCount()).toBeGreaterThanOrEqual(1);
+    const cvText = (await extractPdfPagesText(cvBytes)).join(" ");
+    expect(cvText).toMatch(/RINGKASAN|PENGALAMAN/);
+
+    await page.goto("/cover-skripsi");
+    await expect(
+      page.getByRole("heading", {
+        name: "Pembuat Cover & Lembar Pengesahan",
+      }),
+    ).toBeVisible();
+    await page
+      .getByRole("button", { name: "Muat Contoh Data Skripsi" })
+      .click();
+    await page
+      .getByRole("button", { name: "Buat Cover & Lembar Pengesahan (PDF)" })
+      .click();
+    const { bytes: coverBytes } = await downloadFromRelayBar(page);
+    const coverDoc = await PDFDocument.load(coverBytes);
+    expect(coverDoc.getPageCount()).toBe(3);
+    for (const coverPage of coverDoc.getPages()) {
+      const { width, height } = coverPage.getSize();
+      expect(Math.abs(width - 595.28)).toBeLessThan(2);
+      expect(Math.abs(height - 841.89)).toBeLessThan(2);
+    }
+
+    await page.goto("/audit-skripsi");
+    await expect(
+      page.getByRole("heading", {
+        name: "Audit Kesiapan Skripsi & Turnitin",
+      }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Muat Contoh PDF" }).click();
+    await expect(
+      page.getByRole("heading", { name: /^(Siap Unggah|Perlu Perbaikan)$/ }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Checklist Kesiapan" }),
+    ).toBeVisible();
+    await page
+      .getByRole("button", { name: "Buat Laporan Audit (PDF)" })
+      .click();
+    const { bytes: auditBytes } = await downloadFromRelayBar(page);
+    const auditDoc = await PDFDocument.load(auditBytes);
+    expect(auditDoc.getPageCount()).toBeGreaterThanOrEqual(1);
 
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);

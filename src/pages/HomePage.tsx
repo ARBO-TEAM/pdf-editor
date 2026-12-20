@@ -25,7 +25,7 @@ const GROUP_META: Record<
 > = {
   UMUM: {
     title: "Umum",
-    subtitle: "Lihat dan bandingkan dokumen PDF",
+    subtitle: "Lihat, bandingkan dokumen, buat invoice, dan susun CV ATS",
     icon: FileText,
   },
   PROYEK: {
@@ -43,7 +43,7 @@ const GROUP_META: Record<
   AKADEMIK: {
     title: "Pelajar & Mahasiswa",
     subtitle:
-      "Skripsi, slide catatan, pisah buku scan, flashcard, revisi dosen, mode baca, jurnal HP, sitasi DOI, ringkasan & pembuat ujian, serta ekstrak jurnal",
+      "Skripsi, cover & audit skripsi, slide catatan, pisah buku scan, flashcard, revisi dosen, mode baca, jurnal HP, sitasi DOI, ringkasan & pembuat ujian, serta ekstrak jurnal",
     icon: GraduationCap,
   },
   "ATUR HALAMAN": {

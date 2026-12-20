@@ -1,9 +1,22 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { degrees, PDFDocument, rgb, StandardFonts } from "pdf-lib";
 import * as pdfjsLegacy from "pdfjs-dist/legacy/build/pdf.mjs";
 import { z } from "zod";
-import { buildSkripsiPdf, skripsiConfigSchema } from "../lib/academic-layout";
+import {
+  buildHandoutPdf,
+  buildSkripsiPdf,
+  handoutConfigSchema,
+  skripsiConfigSchema,
+} from "../lib/academic-layout";
 import {
   advisorChecklistMetaSchema,
   buildAdvisorChecklistCsv,
@@ -11,6 +24,12 @@ import {
   DEFAULT_ADVISOR_CHECKLIST_META,
   extractAdvisorNotesFromPdf,
 } from "../lib/advisor-notes";
+import {
+  bastSchema,
+  buildBastDocument,
+  defaultBastValues,
+  renderBastPdf,
+} from "../lib/bast";
 import {
   buildCheatSheetPdf,
   cheatSheetConfigSchema,
@@ -31,6 +50,13 @@ import {
   formatRis,
   parsePrimaryCitation,
 } from "../lib/citation-extractor";
+import {
+  buildLaporanPdf,
+  defaultLaporanForm,
+  laporanBaseSchema,
+  type ReportPhoto,
+  todayIso,
+} from "../lib/daily-report";
 import {
   buildExamPackPdfs,
   buildExamZipBundle,
@@ -64,6 +90,18 @@ import {
   journalMobileConfigSchema,
 } from "../lib/journal-mobile";
 import {
+  clonePresetApd,
+  clonePresetSteps,
+  computeRiskSummary,
+  defaultJsaHeader,
+  JSA_PERMIT_TYPES,
+  type JsaHeaderValues,
+  type JsaPermitType,
+  jsaHeaderSchema,
+  jsaStepSchema,
+  renderJsaPdf,
+} from "../lib/jsa";
+import {
   computeScaleAndPlacement,
   mmToPt,
   parseHeaderFooterTemplate,
@@ -78,17 +116,54 @@ import {
   buildBookletPdf,
 } from "../lib/print-layout";
 import {
+  buildRabPdf,
+  computeTotals,
+  DEFAULT_RAB_SETTINGS,
+  formatRabCsv,
+  rabItemSchema,
+  rabSettingsSchema,
+} from "../lib/rab";
+import {
+  buildRegisterPdf,
+  buildRevisionRegister,
+  formatRevisionRegisterCsv,
+  registerRowSchema,
+} from "../lib/revision-register";
+import {
   generateSamplePdfBytes,
   SAMPLE_PDF_CATALOG,
   type SamplePdfId,
 } from "../lib/sample-pdfs";
 import {
   cropSchema,
+  dataPackConfigSchema,
   headerFooterSchema,
   metadataSchema,
   pageNumberSchema,
   watermarkSchema,
 } from "../lib/schemas";
+import {
+  buildRows,
+  computePlannedCurve,
+  formatScurveCsv,
+  MAX_DURATION_WEEKS,
+  normalizeWeights,
+  summaryLine,
+  totalWeight,
+  workItemSchema,
+} from "../lib/scurve";
+import { buildScurvePdf } from "../lib/scurve-pdf";
+import {
+  bookSplitConfigSchema,
+  buildBookSplitPdf,
+  buildFlashcardPdf,
+  DEFAULT_BOOK_SPLIT_CONFIG,
+  extractFlashcardsFromPages,
+  type FlashcardItem,
+  formatFlashcardsAnkiCsv,
+  newFlashcardId,
+} from "../lib/study-tools";
+import { buildTenderPackPdf, type PackSlotGroup } from "../lib/tender-pack";
 import {
   runBrowserColorMode,
   runBrowserCompressTarget,
@@ -1547,6 +1622,636 @@ const auditLpseCommand = defineCommand(
   },
 );
 
+const METADATA_MUTATION_KEYS = [
+  "clear",
+  "title",
+  "author",
+  "subject",
+  "keywords",
+  "creator",
+  "producer",
+] as const;
+
+function getObjectShape(
+  schema: z.ZodType,
+): Record<string, z.ZodType> | undefined {
+  if ("shape" in schema && typeof schema.shape === "object" && schema.shape) {
+    return schema.shape as Record<string, z.ZodType>;
+  }
+  return undefined;
+}
+
+function needsTempOutput(
+  commandName: string,
+  params: Record<string, unknown>,
+  shape: Record<string, z.ZodType> | undefined,
+): boolean {
+  const outputSchema = shape?.output;
+  if (!outputSchema) return false;
+  if (commandName === "metadata") {
+    return METADATA_MUTATION_KEYS.some((key) => params[key] !== undefined);
+  }
+  if (commandName === "flashcard") {
+    return params.outputCsv === undefined;
+  }
+  return !outputSchema.isOptional();
+}
+
+function isInsideDir(targetPath: string, parentDir: string): boolean {
+  const rel = path.relative(path.resolve(parentDir), path.resolve(targetPath));
+  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+}
+
+const rabPdfCommand = defineCommand(
+  "rab_pdf",
+  z.object({
+    items: z.array(rabItemSchema.extend({ id: z.string().optional() })).min(1),
+    settings: rabSettingsSchema.partial().optional(),
+    output: z.string().min(1),
+    outputCsv: z.string().min(1).optional(),
+  }),
+  async ({ items, settings, output, outputCsv }) => {
+    const normalizedItems = items.map((item, idx) => ({
+      ...item,
+      id: item.id ?? `rab-${idx + 1}`,
+    }));
+    const resolvedSettings = rabSettingsSchema.parse({
+      ...DEFAULT_RAB_SETTINGS,
+      ...settings,
+    });
+    const totals = computeTotals(normalizedItems, resolvedSettings);
+    const pdfBytes = await buildRabPdf(normalizedItems, resolvedSettings);
+    const outputPath = await writeBytes(output, pdfBytes);
+
+    let csvPath: string | undefined;
+    if (outputCsv) {
+      csvPath = await writeBytes(
+        outputCsv,
+        formatRabCsv(normalizedItems, resolvedSettings),
+      );
+    }
+
+    return {
+      outputPath,
+      itemCount: normalizedItems.length,
+      totals,
+      bytes: pdfBytes.byteLength,
+      ...(csvPath ? { outputCsv: csvPath } : {}),
+    };
+  },
+);
+
+const scurveItemInputSchema = z
+  .object({
+    ...workItemSchema.shape,
+    id: z.string().optional(),
+  })
+  .refine((v) => !(v.endWeek < v.startWeek), {
+    message: "Minggu selesai harus ≥ minggu mulai.",
+    path: ["endWeek"],
+  });
+
+const scurvePdfCommand = defineCommand(
+  "scurve_pdf",
+  z.object({
+    projectName: z.string().trim().min(1).default("Proyek Konstruksi"),
+    packageName: z.string().trim().min(1).default("Paket Pekerjaan"),
+    startDate: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .optional(),
+    durationWeeks: z.number().int().min(1).max(MAX_DURATION_WEEKS),
+    contractValue: z.string().default(""),
+    items: z.array(scurveItemInputSchema).min(1),
+    actual: z.array(z.number().min(0).max(100).nullable()).optional(),
+    normalize: z.boolean().default(false),
+    output: z.string().min(1),
+    outputCsv: z.string().min(1).optional(),
+  }),
+  async ({
+    projectName,
+    packageName,
+    startDate,
+    durationWeeks,
+    contractValue,
+    items,
+    actual,
+    normalize,
+    output,
+    outputCsv,
+  }) => {
+    const normalizedIds = items.map((item, idx) => ({
+      ...item,
+      id: item.id ?? `work-${idx + 1}`,
+    }));
+    const resolvedItems = normalize
+      ? normalizeWeights(normalizedIds)
+      : normalizedIds;
+    const planned = computePlannedCurve(resolvedItems, durationWeeks);
+    const rows = buildRows(planned, actual ?? []);
+    const resolvedStartDate = startDate ?? todayIso();
+    const pdfBytes = await buildScurvePdf({
+      projectName,
+      packageName,
+      startDate: resolvedStartDate,
+      durationWeeks,
+      contractValue,
+      rows,
+    });
+    const outputPath = await writeBytes(output, pdfBytes);
+
+    let csvPath: string | undefined;
+    if (outputCsv) {
+      csvPath = await writeBytes(outputCsv, formatScurveCsv(rows));
+    }
+
+    return {
+      outputPath,
+      durationWeeks,
+      itemCount: resolvedItems.length,
+      totalWeight: totalWeight(resolvedItems),
+      summary: summaryLine(rows),
+      rowCount: rows.length,
+      bytes: pdfBytes.byteLength,
+      ...(csvPath ? { outputCsv: csvPath } : {}),
+    };
+  },
+);
+
+const bastPdfCommand = defineCommand(
+  "bast_pdf",
+  bastSchema.partial().extend({
+    output: z.string().min(1),
+  }),
+  async ({ output, ...overrides }) => {
+    const values = {
+      ...defaultBastValues(todayIso()),
+      ...overrides,
+    };
+    const model = buildBastDocument(values);
+    const pdfBytes = await renderBastPdf(model);
+    const outputPath = await writeBytes(output, pdfBytes);
+    return {
+      outputPath,
+      type: model.type,
+      title: model.title,
+      nomorLine: model.nomorLine,
+      bytes: pdfBytes.byteLength,
+    };
+  },
+);
+
+const jsaPdfCommand = defineCommand(
+  "jsa_pdf",
+  z.object({
+    presetId: z.enum(JSA_PERMIT_TYPES).optional(),
+    header: jsaHeaderSchema.partial().optional(),
+    apd: z.array(z.string()).optional(),
+    steps: z.array(jsaStepSchema).min(1).optional(),
+    output: z.string().min(1),
+  }),
+  async ({ presetId, header, apd, steps, output }) => {
+    const resolvedPreset: JsaPermitType =
+      presetId ?? header?.jenisIzin ?? "crane";
+    const resolvedHeader: JsaHeaderValues = {
+      ...defaultJsaHeader(todayIso(), resolvedPreset),
+      ...header,
+      jenisIzin: header?.jenisIzin ?? resolvedPreset,
+    };
+    const resolvedApd = apd ?? clonePresetApd(resolvedPreset);
+    const resolvedSteps = steps ?? clonePresetSteps(resolvedPreset);
+    const pdfBytes = await renderJsaPdf({
+      header: resolvedHeader,
+      apd: resolvedApd,
+      steps: resolvedSteps,
+    });
+    const outputPath = await writeBytes(output, pdfBytes);
+    return {
+      outputPath,
+      presetId: resolvedPreset,
+      nomorIzin: resolvedHeader.nomorIzin,
+      stepCount: resolvedSteps.length,
+      apdCount: resolvedApd.length,
+      riskSummary: computeRiskSummary(resolvedSteps),
+      bytes: pdfBytes.byteLength,
+    };
+  },
+);
+
+const dailyReportCommand = defineCommand(
+  "daily_report",
+  laporanBaseSchema.partial().extend({
+    output: z.string().min(1),
+    perPage: z.union([z.literal(2), z.literal(4)]).default(4),
+    photos: z
+      .array(
+        z.object({
+          path: z.string().min(1),
+          caption: z.string().max(160).default(""),
+          area: z.string().max(60).default(""),
+          tanggal: z.string().optional(),
+        }),
+      )
+      .optional(),
+  }),
+  async ({ output, perPage, photos, ...overrides }) => {
+    const defaults = defaultLaporanForm();
+    const form = {
+      ...defaults,
+      ...overrides,
+    };
+    if (form.jenis === "Mingguan" && overrides.tanggalAkhir === undefined) {
+      form.tanggalAkhir = form.tanggal;
+    }
+    if (form.jenis === "Mingguan" && form.tanggalAkhir < form.tanggal) {
+      throw new Error(
+        "tanggalAkhir must not be earlier than tanggal for Mingguan report.",
+      );
+    }
+
+    const reportPhotos: ReportPhoto[] = [];
+    for (const entry of photos ?? []) {
+      const bytes = await readBytes(entry.path);
+      const image = readImageInput(entry.path, bytes, 0);
+      reportPhotos.push({
+        bytes: image.bytes,
+        mime: image.type,
+        width: image.width,
+        height: image.height,
+        caption: entry.caption,
+        area: entry.area,
+        tanggal: entry.tanggal ?? form.tanggal,
+      });
+    }
+
+    const result = await buildLaporanPdf(form, reportPhotos, perPage);
+    const outputPath = await writeBytes(output, result.bytes);
+    return {
+      outputPath,
+      jenis: form.jenis,
+      pageCount: result.pageCount,
+      photoCount: result.photoCount,
+      bytes: result.bytes.byteLength,
+    };
+  },
+);
+
+const revisionRegisterCommand = defineCommand(
+  "revision_register",
+  z.object({
+    rows: z.array(registerRowSchema).min(1),
+    projectLine: z.string().optional(),
+    date: z.string().optional(),
+    output: z.string().min(1),
+    outputCsv: z.string().min(1).optional(),
+  }),
+  async ({ rows, projectLine, date, output, outputCsv }) => {
+    const groups = buildRevisionRegister(rows);
+    const pdfBytes = await buildRegisterPdf(groups, { projectLine, date });
+    const outputPath = await writeBytes(output, pdfBytes);
+
+    let csvPath: string | undefined;
+    if (outputCsv) {
+      csvPath = await writeBytes(outputCsv, formatRevisionRegisterCsv(groups));
+    }
+
+    return {
+      outputPath,
+      rowCount: rows.length,
+      groupCount: groups.length,
+      bytes: pdfBytes.byteLength,
+      ...(csvPath ? { outputCsv: csvPath } : {}),
+    };
+  },
+);
+
+const DEFAULT_HANDOUT_CONFIG = {
+  slidesPerPage: 3 as const,
+  layoutStyle: "side-notes" as const,
+  headerTitle: "",
+  courseDate: "",
+  lineSpacingMm: 7,
+  showSlideNumber: true,
+};
+
+const handoutCommand = defineCommand(
+  "handout",
+  handoutConfigSchema.partial().extend({
+    input: z.string().min(1),
+    output: z.string().min(1),
+  }),
+  async ({ input, output, ...overrides }) => {
+    const srcBytes = await readBytes(input);
+    const config = handoutConfigSchema.parse({
+      ...DEFAULT_HANDOUT_CONFIG,
+      ...overrides,
+    });
+    const result = await buildHandoutPdf(toArrayBuffer(srcBytes), config);
+    const outputPath = await writeBytes(output, result.bytes);
+    return {
+      outputPath,
+      outputPages: result.outputPages,
+      slideCount: result.slideCount,
+      bytes: result.bytes.byteLength,
+    };
+  },
+);
+
+const bookSplitCommand = defineCommand(
+  "book_split",
+  bookSplitConfigSchema.partial().extend({
+    input: z.string().min(1),
+    output: z.string().min(1),
+    blankPages: z.array(z.number().int().min(1)).optional(),
+  }),
+  async ({ input, output, blankPages, ...overrides }) => {
+    const srcBytes = await readBytes(input);
+    const config = bookSplitConfigSchema.parse({
+      ...DEFAULT_BOOK_SPLIT_CONFIG,
+      ...overrides,
+    });
+    const result = await buildBookSplitPdf(
+      toArrayBuffer(srcBytes),
+      config,
+      new Set(blankPages ?? []),
+    );
+    const outputPath = await writeBytes(output, result.bytes);
+    return {
+      outputPath,
+      outputPages: result.outputPages,
+      splitCount: result.splitCount,
+      removedBlankCount: result.removedBlankCount,
+      bytes: result.bytes.byteLength,
+    };
+  },
+);
+
+const flashcardCommand = defineCommand(
+  "flashcard",
+  z.object({
+    input: z.string().min(1).optional(),
+    cards: z
+      .array(
+        z.object({
+          id: z.string().optional(),
+          front: z.string().trim().min(1).max(300),
+          back: z.string().trim().min(1).max(600),
+          tag: z.string().trim().max(40).default(""),
+          sourcePage: z.number().int().positive().optional(),
+        }),
+      )
+      .optional(),
+    title: z.string().max(120).default("Flashcard Belajar"),
+    defaultTag: z.string().max(40).default(""),
+    output: z.string().min(1).optional(),
+    outputCsv: z.string().min(1).optional(),
+  }),
+  async ({ input, cards, title, defaultTag, output, outputCsv }) => {
+    if (!output && !outputCsv) {
+      throw new Error("Provide output (PDF) and/or outputCsv (Anki CSV).");
+    }
+
+    let resolvedCards: FlashcardItem[];
+    if (cards && cards.length > 0) {
+      resolvedCards = cards.map((card) => ({
+        id: card.id ?? newFlashcardId(),
+        front: card.front,
+        back: card.back,
+        tag: card.tag || defaultTag,
+        ...(card.sourcePage !== undefined
+          ? { sourcePage: card.sourcePage }
+          : {}),
+      }));
+    } else if (input) {
+      const srcBytes = await readBytes(input);
+      const extracted = await extractTextPagesWithPdfjs(srcBytes);
+      resolvedCards = extractFlashcardsFromPages(extracted.pages, defaultTag);
+    } else {
+      throw new Error("Provide either input PDF path or cards array.");
+    }
+
+    if (resolvedCards.length === 0) {
+      throw new Error("No flashcards could be extracted or supplied.");
+    }
+
+    let outputPath: string | undefined;
+    let pageCount: number | undefined;
+    let bytes: number | undefined;
+    if (output) {
+      const pdfResult = await buildFlashcardPdf(resolvedCards, title);
+      outputPath = await writeBytes(output, pdfResult.bytes);
+      pageCount = pdfResult.pageCount;
+      bytes = pdfResult.bytes.byteLength;
+    }
+
+    let csvPath: string | undefined;
+    if (outputCsv) {
+      csvPath = await writeBytes(
+        outputCsv,
+        formatFlashcardsAnkiCsv(resolvedCards),
+      );
+    }
+
+    return {
+      cardCount: resolvedCards.length,
+      ...(outputPath ? { outputPath, pageCount, bytes } : {}),
+      ...(csvPath ? { outputCsv: csvPath } : {}),
+    };
+  },
+);
+
+const tenderPackCommand = defineCommand(
+  "tender_pack",
+  z.object({
+    packType: z.enum(["lpse", "pho"]).default("lpse"),
+    slots: z
+      .array(
+        z.object({
+          id: z.string().optional(),
+          code: z.string().trim().min(1),
+          label: z.string().trim().min(1),
+          description: z.string().default(""),
+          inputs: z.array(z.string().min(1)).min(1),
+        }),
+      )
+      .min(1),
+    config: dataPackConfigSchema.partial().optional(),
+    addOutlines: z.boolean().default(true),
+    output: z.string().min(1),
+  }),
+  async ({ packType, slots, config, addOutlines, output }) => {
+    const resolvedConfig = dataPackConfigSchema.parse({
+      packType,
+      batesPrefix: packType === "pho" ? "PHO" : "LPSE",
+      batesStart: 1,
+      addToc: true,
+      addDividers: true,
+      addPageNumbers: true,
+      lpseLimitMb: 10,
+      ...config,
+    });
+
+    const slotGroups: PackSlotGroup[] = [];
+    for (let i = 0; i < slots.length; i++) {
+      const slotDef = slots[i];
+      if (!slotDef) continue;
+      const items = [];
+      for (const filePath of slotDef.inputs) {
+        const bytes = await readBytes(filePath);
+        const doc = await PDFDocument.load(bytes);
+        items.push({
+          name: path.basename(filePath),
+          buffer: toArrayBuffer(bytes),
+          pageCount: doc.getPageCount(),
+        });
+      }
+      slotGroups.push({
+        slot: {
+          id: slotDef.id ?? `slot-${i + 1}`,
+          code: slotDef.code,
+          label: slotDef.label,
+          description: slotDef.description,
+        },
+        items,
+      });
+    }
+
+    const result = await buildTenderPackPdf(slotGroups, resolvedConfig, {
+      addOutlines,
+    });
+    const outputPath = await writeBytes(output, result.bytes);
+    return {
+      outputPath,
+      totalPages: result.totalPages,
+      slotCount: slotGroups.length,
+      tocEntries: result.tocEntries,
+      bytes: result.bytes.byteLength,
+    };
+  },
+);
+
+const pipelineCommand = defineCommand(
+  "pipeline",
+  z.object({
+    steps: z
+      .array(
+        z.object({
+          command: z.string().min(1),
+          params: z.record(z.string(), z.unknown()).optional(),
+        }),
+      )
+      .min(1),
+    initialInput: z.string().min(1).optional(),
+    finalOutput: z.string().min(1).optional(),
+  }),
+  async ({ steps, initialInput, finalOutput }) => {
+    for (let i = 0; i < steps.length; i++) {
+      const step = steps[i];
+      if (!step) continue;
+      if (step.command === "pipeline") {
+        throw new Error(
+          `Recursive "pipeline" step is not allowed (step ${i}).`,
+        );
+      }
+      if (!getAgentCommand(step.command)) {
+        throw new Error(
+          `Unknown command "${step.command}" in pipeline step ${i}.`,
+        );
+      }
+    }
+
+    const tempDir = await mkdtemp(
+      path.join(os.tmpdir(), "pdf-studio-pipeline-"),
+    );
+    try {
+      let currentInput = initialInput ? path.resolve(initialInput) : undefined;
+      let lastOutputPath: string | undefined;
+      const stepSummaries: Array<{
+        index: number;
+        command: string;
+        outputPath: string | null;
+        result: Record<string, unknown>;
+      }> = [];
+
+      for (let i = 0; i < steps.length; i++) {
+        const step = steps[i];
+        if (!step) continue;
+        const commandDef = getAgentCommand(step.command);
+        if (!commandDef) {
+          throw new Error(
+            `Unknown command "${step.command}" in pipeline step ${i}.`,
+          );
+        }
+
+        const params: Record<string, unknown> = { ...(step.params ?? {}) };
+        const shape = getObjectShape(commandDef.inputSchema);
+
+        if (
+          params.input === undefined &&
+          params.inputs === undefined &&
+          currentInput !== undefined &&
+          shape !== undefined &&
+          "input" in shape
+        ) {
+          params.input = currentInput;
+        }
+
+        if (
+          params.output === undefined &&
+          needsTempOutput(step.command, params, shape)
+        ) {
+          const ext =
+            step.command === "exam_sheet" || step.command === "pdf_to_images"
+              ? ".zip"
+              : ".pdf";
+          params.output = path.join(tempDir, `step-${i}${ext}`);
+        }
+
+        const result = await executeAgentCommand(step.command, params);
+        const stepOutputPath =
+          typeof result.outputPath === "string" ? result.outputPath : null;
+        if (stepOutputPath) {
+          lastOutputPath = stepOutputPath;
+          if (stepOutputPath.toLowerCase().endsWith(".pdf")) {
+            currentInput = stepOutputPath;
+          }
+        }
+        stepSummaries.push({
+          index: i,
+          command: step.command,
+          outputPath: stepOutputPath,
+          result,
+        });
+      }
+
+      let finalOutputPath: string | null = null;
+      if (finalOutput) {
+        if (!lastOutputPath) {
+          throw new Error(
+            "Pipeline produced no output file to copy to finalOutput.",
+          );
+        }
+        const resolvedFinal = path.resolve(finalOutput);
+        if (path.resolve(lastOutputPath) !== resolvedFinal) {
+          await mkdir(path.dirname(resolvedFinal), { recursive: true });
+          await copyFile(lastOutputPath, resolvedFinal);
+        }
+        finalOutputPath = resolvedFinal;
+      } else if (lastOutputPath && !isInsideDir(lastOutputPath, tempDir)) {
+        finalOutputPath = lastOutputPath;
+      }
+
+      return {
+        stepCount: stepSummaries.length,
+        finalOutputPath,
+        steps: stepSummaries,
+      };
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  },
+);
+
 const ALL_COMMANDS: readonly AgentCommandDef[] = [
   pdfInfoCommand,
   extractTextCommand,
@@ -1576,6 +2281,17 @@ const ALL_COMMANDS: readonly AgentCommandDef[] = [
   cheatSheetCommand,
   examSheetCommand,
   auditLpseCommand,
+  rabPdfCommand,
+  scurvePdfCommand,
+  bastPdfCommand,
+  jsaPdfCommand,
+  dailyReportCommand,
+  revisionRegisterCommand,
+  handoutCommand,
+  bookSplitCommand,
+  flashcardCommand,
+  tenderPackCommand,
+  pipelineCommand,
 ];
 
 export const AGENT_COMMAND_REGISTRY: ReadonlyMap<string, AgentCommandDef> =
