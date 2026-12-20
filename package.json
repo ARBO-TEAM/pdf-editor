@@ -8,7 +8,9 @@
     "build": "vite build",
     "preview": "vite preview",
     "lint": "bun lint",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "cli": "bun src/agent/cli.ts",
+    "mcp": "bun src/agent/mcp-server.ts"
   },
   "dependencies": {
     "@huggingface/transformers": "^4.3.2",

@@ -1,8 +1,10 @@
 import {
+  Bot,
   Building2,
   FileText,
   GraduationCap,
   Layers,
+  ListTree,
   Lock,
   Palette,
   SlidersHorizontal,
@@ -148,6 +150,24 @@ export function HomePage() {
             WebAssembly dan Web Worker. Berfungsi penuh secara offline tanpa
             mengunggah dokumen ke server.
           </p>
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => navigate("/fitur")}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] px-3 py-1.5 text-xs font-medium text-[var(--c-ink-soft)] transition-colors hover:border-[var(--c-border-strong)] hover:bg-[var(--c-surface-alt)] hover:text-[var(--c-ink)]"
+            >
+              <ListTree className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              Daftar Fitur &amp; Daftar Isi
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate("/ai-docs")}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] px-3 py-1.5 text-xs font-medium text-[var(--c-ink-soft)] transition-colors hover:border-[var(--c-border-strong)] hover:bg-[var(--c-surface-alt)] hover:text-[var(--c-ink)]"
+            >
+              <Bot className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              Dokumentasi AI Agent
+            </button>
+          </div>
         </div>
 
         <PdfDropzone

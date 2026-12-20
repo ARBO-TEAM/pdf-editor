@@ -50,6 +50,39 @@ export const APP_ROUTES: AppRoute[] = [
     keywords: ["compare", "diff", "selisih", "bandingkan"],
   },
   {
+    path: "/fitur",
+    label: "Daftar Fitur",
+    group: "UMUM",
+    description:
+      "Daftar isi lengkap seluruh alat PDF Studio beserta deskripsi singkat dan tautan cepat",
+    keywords: [
+      "daftar fitur",
+      "daftar isi",
+      "toc",
+      "semua alat",
+      "index",
+      "katalog",
+    ],
+  },
+  {
+    path: "/ai-docs",
+    label: "Panduan AI Agent",
+    group: "UMUM",
+    description:
+      "Dokumentasi CLI JSON, server MCP stdio, dan perintah otomatis bagi agen AI",
+    keywords: [
+      "ai",
+      "agent",
+      "mcp",
+      "cli",
+      "json",
+      "otomasi",
+      "api",
+      "dokumentasi",
+      "skill",
+    ],
+  },
+  {
     path: "/takeoff",
     label: "Ukur & Takeoff",
     group: "PROYEK",

@@ -2,6 +2,7 @@ import {
   ArrowLeftRight,
   BookOpen,
   BookOpenCheck,
+  Bot,
   Boxes,
   Brain,
   Calculator,
@@ -28,12 +29,14 @@ import {
   Grid3x3,
   HardHat,
   Hash,
+  HelpCircle,
   History,
   Home,
   ImagePlus,
   Layers,
   Layers2,
   LayoutGrid,
+  ListTree,
   Lock,
   LogOut,
   Menu,
@@ -81,6 +84,7 @@ import {
 } from "../routes";
 import { CommandPalette } from "./CommandPalette";
 import { useConfirm } from "./ConfirmDialog";
+import { WelcomeModal } from "./WelcomeModal";
 
 type ThemeMode = "light" | "dark";
 type CollapsedGroupsState = Partial<Record<SidebarGroup, boolean>>;
@@ -92,6 +96,8 @@ const ROUTE_ICONS: Record<string, typeof FileText> = {
   "/": Home,
   "/viewer": Eye,
   "/compare": Columns2,
+  "/fitur": ListTree,
+  "/ai-docs": Bot,
   "/takeoff": Ruler,
   "/merge": Layers,
   "/split": Scissors,
@@ -217,6 +223,7 @@ export function AppShell({ children }: AppShellProps) {
   );
   const [sidebarFilter, setSidebarFilter] = useState("");
   const [isPaletteOpen, setIsPaletteOpen] = useState(false);
+  const [isGuideOpen, setIsGuideOpen] = useState(false);
   const [isClearing, setIsClearing] = useState(false);
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
@@ -673,6 +680,16 @@ export function AppShell({ children }: AppShellProps) {
 
             <button
               type="button"
+              onClick={() => setIsGuideOpen(true)}
+              aria-label="Panduan penggunaan"
+              title="Panduan penggunaan"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--c-border)] bg-[var(--c-surface)] text-[var(--c-ink-soft)] transition-colors hover:bg-[var(--c-surface-alt)] hover:text-[var(--c-ink)]"
+            >
+              <HelpCircle className="h-4 w-4" />
+            </button>
+
+            <button
+              type="button"
               onClick={() =>
                 setTheme((prev) => (prev === "light" ? "dark" : "light"))
               }
@@ -713,6 +730,11 @@ export function AppShell({ children }: AppShellProps) {
       <CommandPalette
         open={isPaletteOpen}
         onClose={() => setIsPaletteOpen(false)}
+      />
+
+      <WelcomeModal
+        forceOpen={isGuideOpen}
+        onClose={() => setIsGuideOpen(false)}
       />
 
       <Toaster position="bottom-right" theme={theme} richColors closeButton />

@@ -62,6 +62,11 @@ const ComparePage = lazyPage(
   () => import("./pages/ComparePage"),
   "ComparePage",
 );
+const FeaturesPage = lazyPage(
+  () => import("./pages/FeaturesPage"),
+  "FeaturesPage",
+);
+const AiDocsPage = lazyPage(() => import("./pages/AiDocsPage"), "AiDocsPage");
 const TakeoffPage = lazyPage(
   () => import("./pages/TakeoffPage"),
   "TakeoffPage",
@@ -199,6 +204,8 @@ const ROUTE_COMPONENTS: Record<string, LazyExoticComponent<ComponentType>> = {
   "/": HomePage,
   "/viewer": ViewerPage,
   "/compare": ComparePage,
+  "/fitur": FeaturesPage,
+  "/ai-docs": AiDocsPage,
   "/takeoff": TakeoffPage,
   "/merge": MergePage,
   "/split": SplitPage,

@@ -25,6 +25,8 @@ const EXPECTED_TOOL_LABELS = [
   "Beranda",
   "Viewer",
   "Bandingkan",
+  "Daftar Fitur",
+  "Panduan AI Agent",
   "Ukur & Takeoff",
   "Rekap RAB",
   "Kurva-S",
@@ -179,6 +181,16 @@ async function extractPdfPagesText(bytes: Uint8Array): Promise<string[]> {
 }
 
 test.describe("PDF Studio E2E", () => {
+  test.beforeEach(async ({ page }, testInfo) => {
+    if (!testInfo.title.startsWith("20.")) {
+      await page.addInitScript(() => {
+        if (localStorage.getItem("pdf-studio-welcome-dismissed") === null) {
+          localStorage.setItem("pdf-studio-welcome-dismissed", "1");
+        }
+      });
+    }
+  });
+
   test("1. Shell, navigation, PWA manifest, command palette, and lazy chunk isolation", async ({
     page,
   }) => {
@@ -2389,6 +2401,61 @@ test.describe("PDF Studio E2E", () => {
     const { bytes: rasterBytes } = await downloadFromRelayBar(page);
     const rasterDoc = await PDFDocument.load(rasterBytes);
     expect(rasterDoc.getPageCount()).toBe(1);
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test("20. Welcome guide modal, don't ask again, Daftar Fitur TOC, and AI Agent docs page", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("pageerror", (err) => {
+      pageErrors.push(err.message);
+    });
+
+    await page.goto("/");
+    const welcomeDialog = page.getByRole("dialog", {
+      name: "Selamat Datang di PDF Studio",
+    });
+    await expect(welcomeDialog).toBeVisible();
+    await welcomeDialog.getByLabel("Jangan tanyakan lagi").check();
+    await welcomeDialog
+      .getByRole("button", { name: "Buka Dokumentasi AI Agent" })
+      .click();
+    await expect(welcomeDialog).toBeHidden();
+    await expect(page).toHaveURL(/\/ai-docs$/);
+    await expect(
+      page.getByRole("heading", { name: "Panduan & Dokumentasi AI Agent" }),
+    ).toBeVisible();
+
+    await page.reload();
+    await expect(welcomeDialog).toHaveCount(0);
+    await expect(
+      page.getByRole("heading", { name: "Panduan & Dokumentasi AI Agent" }),
+    ).toBeVisible();
+
+    await page
+      .getByRole("button", { name: /Browser Bridge/ })
+      .first()
+      .click();
+    await expect(page.getByText("compress_target").first()).toBeVisible();
+
+    await page.getByRole("button", { name: "Lihat Daftar Fitur" }).click();
+    await expect(page).toHaveURL(/\/fitur$/);
+    await expect(
+      page.getByRole("heading", { name: "Daftar Fitur & Daftar Isi" }),
+    ).toBeVisible();
+    await expect(page.getByText(/50 alat/).first()).toBeVisible();
+
+    await page.getByRole("button", { name: "Panduan penggunaan" }).click();
+    await expect(welcomeDialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(welcomeDialog).toBeHidden();
 
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
